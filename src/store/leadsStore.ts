@@ -15,7 +15,7 @@ interface LeadsState {
   updateLead: (id: string, updates: Partial<Lead>) => void;
   updateStatus: (id: string, status: LeadStatus) => void;
   deleteLead: (id: string) => void;
-  importLeads: (leads: Omit<Lead, 'id' | 'createdAt'>[]) => void;
+  importLeads: (leads: Omit<Lead, 'id' | 'createdAt'>[]) => Promise<{ inserted: number; error?: string }>;
 }
 
 const toDbLead = (lead: Record<string, unknown>): Record<string, unknown> => {
@@ -80,23 +80,30 @@ export const useLeadsStore = create<LeadsState>()((set, get) => ({
       .then(({ error }) => { if (error) console.error('[leads.delete]', error); });
   },
 
-  importLeads: (leadsData) => {
+  importLeads: async (leadsData) => {
     const cid = getCompanyId();
-    if (!cid) return;
+    if (!cid || leadsData.length === 0) return { inserted: 0 };
     const now = new Date().toISOString();
     const newLeads = leadsData.map(l => ({ ...l, id: uuidv4(), createdAt: now }));
     set(state => ({ leads: [...newLeads, ...state.leads] }));
-    supabase.from('leads').insert(
-      newLeads.map(l => companyRow(toDbLead({ ...l } as Record<string, unknown>), cid))
-    ).then(({ error }) => {
+    // Grava em lotes: arquivos grandes não estouram o limite de uma requisição
+    let inserted = 0;
+    for (let i = 0; i < newLeads.length; i += 500) {
+      const batch = newLeads.slice(i, i + 500);
+      const { error } = await supabase.from('leads').insert(
+        batch.map(l => companyRow(toDbLead({ ...l } as Record<string, unknown>), cid)),
+      );
       if (error) {
         console.error('[leads.import]', error);
-        const ids = new Set(newLeads.map(l => l.id));
+        const failed = new Set(newLeads.slice(i).map(l => l.id));
         set(state => ({
-          leads: state.leads.filter(l => !ids.has(l.id)),
+          leads: state.leads.filter(l => !failed.has(l.id)),
           dbError: `Erro ao importar leads: ${error.message}`,
         }));
+        return { inserted, error: error.message };
       }
-    });
+      inserted += batch.length;
+    }
+    return { inserted };
   },
 }));

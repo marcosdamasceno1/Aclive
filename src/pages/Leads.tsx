@@ -13,6 +13,8 @@ import { useCompanySettingsStore } from '../store/companySettingsStore';
 import { useAuthStore } from '../store/authStore';
 import { useLeadBoardsStore, colorOf, statusForStage, type LeadStage, type LeadBoard } from '../store/leadBoardsStore';
 import { BoardSettingsModal, TagsModal } from './leads/BoardModals';
+import { ImportCsvModal } from './leads/ImportCsvModal';
+import { downloadCsv } from '../lib/csv';
 import { apifyQuota, apifyStart, apifyPoll, type Quota } from '../lib/apifySearch';
 import type { Lead, LeadStatus } from '../types';
 
@@ -23,7 +25,7 @@ import {
   Plus, Search, Trash2, X, ExternalLink, Phone, MapPin,
   Star, Globe, Target, Loader2, CheckSquare, Square, Key,
   Building2, ArrowRight, AlertTriangle, Mail, RefreshCw, CheckCircle, Download,
-  Settings2, Tag as TagIcon, FileText,
+  Settings2, Tag as TagIcon, FileText, Upload,
 } from 'lucide-react';
 
 // ─── Pipeline config ───────────────────────────────────────────────────────────
@@ -324,6 +326,7 @@ export const Leads = () => {
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [showBoardSettings, setShowBoardSettings] = useState<'edit' | 'new' | null>(null);
   const [showTags, setShowTags] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   useEffect(() => { void initBoards(); }, [initBoards]);
 
   const [search, setSearch] = useState('');
@@ -432,18 +435,7 @@ export const Leads = () => {
       l.createdAt ? new Date(l.createdAt).toLocaleDateString('pt-BR') : '',
     ]);
 
-    const esc = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
-    const csv = [headers, ...rows].map(r => r.map(esc).join(',')).join('\r\n');
-    // BOM para o Excel abrir com acentos corretos
-    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `leads-${new Date().toISOString().split('T')[0]}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadCsv(`leads-${new Date().toISOString().split('T')[0]}.csv`, [headers, ...rows]);
   };
 
   const byColumn = useMemo(() => {
@@ -765,6 +757,14 @@ export const Leads = () => {
               </span>
             </div>
           )}
+
+          <button
+            onClick={() => setShowImport(true)}
+            className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-lg text-sm font-semibold transition-colors"
+          >
+            <Upload className="w-4 h-4" />
+            Importar CSV
+          </button>
 
           <button
             onClick={exportCSV}
@@ -1260,6 +1260,9 @@ export const Leads = () => {
         />
       )}
       {showTags && <TagsModal onClose={() => setShowTags(false)} />}
+      {showImport && (
+        <ImportCsvModal legacy={legacy} defaultBoardId={activeBoard.id} onClose={() => setShowImport(false)} />
+      )}
 
       {/* ── Delete Confirm ───────────────────────────────────────────────────────── */}
       {deleteId && (

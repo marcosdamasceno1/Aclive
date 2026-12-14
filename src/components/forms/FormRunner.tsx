@@ -13,7 +13,12 @@ import {
 const WEEK = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
-/** Escolha de dia e horário livres da agenda da agência. */
+const MONTHS_FULL = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+/**
+ * Agenda da agência para o lead: dias e horários, livres e preenchidos.
+ * Os preenchidos aparecem bloqueados (só a hora; nunca o compromisso).
+ */
 const ScheduleField = ({ q, value, onChange, load, primary, text, version }: {
   q: Question; value: string; onChange: (v: string) => void;
   load?: (questionId: string) => Promise<SlotDay[] | null>; primary: string; text: string; version: number;
@@ -30,46 +35,96 @@ const ScheduleField = ({ q, value, onChange, load, primary, text, version }: {
       if (!d) { setFailed(true); setDays([]); return; }
       setFailed(false);
       setDays(d);
-      setDay(cur => (cur && d.some(x => x.date === cur) ? cur : d[0]?.date ?? ''));
+      setDay(cur => (cur && d.some(x => x.date === cur) ? cur : (d.find(x => x.slots.length) ?? d[0])?.date ?? ''));
     }).catch(() => { if (alive) { setFailed(true); setDays([]); } });
     return () => { alive = false; };
   }, [q.id, q.schedule, load, version]);
 
-  if (days === null) return <p className="text-sm opacity-60">Carregando horários…</p>;
+  if (days === null) return <p className="text-sm opacity-60">Carregando agenda…</p>;
   if (days.length === 0) {
-    return <p className="text-sm opacity-70">{failed ? 'Não foi possível carregar os horários. Atualize a página.' : 'Nenhum horário disponível nos próximos dias.'}</p>;
+    return <p className="text-sm opacity-70">{failed ? 'Não foi possível carregar a agenda. Atualize a página.' : 'Nenhum horário disponível nos próximos dias.'}</p>;
+  }
+  if (!days.some(d => d.slots.length)) {
+    return <p className="text-sm opacity-70">Agenda lotada nos próximos dias. Volte mais tarde.</p>;
   }
   const selectedDay = days.find(d => d.date === day) ?? days[0];
+  const busySet = new Set(selectedDay.busy ?? []);
+  const times = [...selectedDay.slots, ...busySet].sort();
+  const sel = new Date(`${selectedDay.date}T12:00:00`);
+  const border = 'rgba(127,127,127,.28)';
+  const hatch = 'repeating-linear-gradient(135deg, rgba(127,127,127,.10) 0 6px, rgba(127,127,127,.18) 6px 12px)';
+  const chosen = value && value.slice(0, 10) === selectedDay.date ? value.slice(11) : '';
+
   return (
     <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3 text-xs">
+        <span className="font-semibold text-sm">{MONTHS_FULL[sel.getMonth()]} de {sel.getFullYear()}</span>
+        <span className="flex items-center gap-3 opacity-75">
+          <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded border-2" style={{ borderColor: primary }} />Livre</span>
+          <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded border" style={{ background: hatch, borderColor: border }} />Preenchido</span>
+        </span>
+      </div>
+
       <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
         {days.map(d => {
           const dt = new Date(`${d.date}T12:00:00`);
           const on = d.date === selectedDay.date;
+          const full = d.slots.length === 0;
           return (
             <button key={d.date} type="button" onClick={() => setDay(d.date)}
-              className="flex-shrink-0 w-16 rounded-xl border-2 py-2 text-center transition-all"
-              style={{ borderColor: on ? primary : 'rgba(127,127,127,.3)', background: on ? primary : 'transparent', color: on ? '#fff' : text }}>
+              className="flex-shrink-0 w-[68px] rounded-xl border-2 pt-2 pb-1.5 text-center transition-all"
+              style={{
+                borderColor: on ? primary : border,
+                background: on ? primary : full ? hatch : 'transparent',
+                color: on ? '#fff' : text, opacity: full && !on ? 0.65 : 1,
+              }}>
               <span className="block text-[11px] uppercase opacity-80">{WEEK[dt.getDay()]}</span>
               <span className="block text-lg font-bold leading-tight">{dt.getDate()}</span>
-              <span className="block text-[11px] opacity-80">{MONTHS[dt.getMonth()]}</span>
+              <span className="block text-[10px] opacity-80">{MONTHS[dt.getMonth()]}</span>
+              <span className="block text-[10px] font-semibold mt-0.5" style={{ color: on ? '#fff' : full ? undefined : primary }}>
+                {full ? 'Lotado' : `${d.slots.length} ${d.slots.length === 1 ? 'livre' : 'livres'}`}
+              </span>
             </button>
           );
         })}
       </div>
-      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-        {selectedDay.slots.map(t => {
-          const v = `${selectedDay.date}T${t}`;
-          const on = value === v;
-          return (
-            <button key={t} type="button" onClick={() => onChange(v)}
-              className="rounded-lg border-2 py-2.5 text-sm font-semibold transition-all"
-              style={{ borderColor: on ? primary : 'rgba(127,127,127,.3)', background: on ? `${primary}1a` : 'transparent', color: on ? primary : text }}>
-              {t}
-            </button>
-          );
-        })}
+
+      <div className="rounded-2xl border p-3" style={{ borderColor: border }}>
+        <p className="text-xs font-semibold mb-2.5 opacity-80">
+          {WEEK[sel.getDay()]}, {sel.getDate()} de {MONTHS_FULL[sel.getMonth()]}
+          {selectedDay.slots.length === 0 && ' · dia lotado, escolha outro dia'}
+        </p>
+        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+          {times.map(t => {
+            const busy = busySet.has(t);
+            const on = !busy && chosen === t;
+            if (busy) {
+              return (
+                <div key={t} aria-disabled="true" title="Horário preenchido"
+                  className="rounded-lg border py-1.5 text-center select-none cursor-not-allowed"
+                  style={{ borderColor: border, background: hatch, color: text }}>
+                  <span className="block text-sm font-semibold line-through opacity-45">{t}</span>
+                  <span className="block text-[10px] uppercase tracking-wide opacity-60">Preenchido</span>
+                </div>
+              );
+            }
+            return (
+              <button key={t} type="button" onClick={() => onChange(`${selectedDay.date}T${t}`)} aria-pressed={on}
+                className="rounded-lg border-2 py-1.5 text-center transition-all active:scale-95"
+                style={{ borderColor: primary, background: on ? primary : 'transparent', color: on ? '#fff' : text }}>
+                <span className="block text-sm font-bold">{t}</span>
+                <span className="block text-[10px] uppercase tracking-wide" style={{ color: on ? '#fff' : primary }}>{on ? 'Escolhido' : 'Livre'}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
+
+      {value && (
+        <p className="text-sm font-medium" style={{ color: primary }}>
+          ✓ Seu horário: {(() => { const v = new Date(`${value.slice(0, 10)}T12:00:00`); return `${WEEK[v.getDay()]}, ${v.getDate()} de ${MONTHS_FULL[v.getMonth()]} às ${value.slice(11)}`; })()}
+        </p>
+      )}
     </div>
   );
 };
@@ -358,7 +413,7 @@ export const FormRunner = ({ config, mode, previewTarget, onStart, onStep, onSub
 
             {current.type === 'schedule' && (
               <ScheduleField q={current} value={String(answers[current.id] ?? '')} onChange={v => setAnswer(current, v)}
-                load={mode === 'live' ? loadSlots : undefined} primary={theme.primary} text={theme.text} version={slotsVersion} />
+                load={loadSlots} primary={theme.primary} text={theme.text} version={slotsVersion} />
             )}
 
             {current.type === 'date' && (

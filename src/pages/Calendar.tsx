@@ -5,6 +5,8 @@ import {
 } from 'lucide-react';
 import { useCalendarStore, CALENDAR_COLORS, PRIORITY_LABELS, PRIORITY_COLORS } from '../store/calendarStore';
 import { useAuthStore } from '../store/authStore';
+import { useProfessionalsStore } from '../store/professionalsStore';
+import { agendaPeople } from '../lib/agendaPeople';
 import { canManageCalendar } from '../utils/permissions';
 import type { CalendarEvent, Priority } from '../types';
 
@@ -58,6 +60,8 @@ const emptyForm = {
 export const Calendar = () => {
   const { events, addEvent, updateEvent, deleteEvent } = useCalendarStore();
   const { currentUser, users } = useAuthStore();
+  const professionals = useProfessionalsStore(s => s.professionals);
+  const people = useMemo(() => agendaPeople(users, professionals), [users, professionals]);
 
   const today = new Date();
   const [year, setYear] = useState(today.getFullYear());
@@ -74,7 +78,7 @@ export const Calendar = () => {
   const visibleEvents = useMemo(() => {
     if (!currentUser) return [];
     if (currentUser.role === 'admin') return events;
-    return events.filter(e => e.assignedTo === 'all' || e.assignedTo === currentUser.id);
+    return events.filter(e => e.assignedTo === 'all' || e.assignedTo === currentUser.id || (!!currentUser.professionalId && e.assignedTo === currentUser.professionalId));
   }, [events, currentUser]);
 
   const calendarDays = useMemo(() => getCalendarDays(year, month), [year, month]);
@@ -127,7 +131,7 @@ export const Calendar = () => {
     if (userId === 'all') {
       setForm(f => ({ ...f, assignedTo: 'all', assignedToName: 'Todos' }));
     } else {
-      const u = users.find(u => u.id === userId);
+      const u = people.find(u => u.id === userId);
       setForm(f => ({ ...f, assignedTo: userId, assignedToName: u?.name ?? '' }));
     }
   }
@@ -496,7 +500,7 @@ export const Calendar = () => {
                     className="w-full px-3 py-2.5 bg-slate-100 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50" />
                 </div>
               </div>
-              <p className="text-[11px] text-slate-500 -mt-2">Sem horário = dia inteiro. Compromissos com horário bloqueiam esse horário nos formulários de agendamento.</p>
+              <p className="text-[11px] text-slate-500 -mt-2">Sem horário = dia inteiro. Tudo o que está aqui aparece como "Preenchido" na agenda dos formulários de agendamento.</p>
 
               {/* Assignee */}
               <div>
@@ -509,8 +513,8 @@ export const Calendar = () => {
                   className="w-full px-3 py-2.5 bg-slate-100 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 >
                   <option value="all">Todos os usuários</option>
-                  {users.filter(u => u.active !== false).map(u => (
-                    <option key={u.id} value={u.id}>{u.name}</option>
+                  {people.map(u => (
+                    <option key={u.id} value={u.id}>{u.name}{u.detail === 'Profissional (sem login)' ? ' (profissional)' : ''}</option>
                   ))}
                 </select>
               </div>

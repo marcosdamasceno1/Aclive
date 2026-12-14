@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft, Copy, CheckCircle, ExternalLink, Smartphone, Save, Play, Pause, Loader2, Plus, Trash2, X, Eye, EyeOff, Info,
 } from 'lucide-react';
 import { useFormsStore } from '../../store/formsStore';
 import { useLeadBoardsStore } from '../../store/leadBoardsStore';
 import { useAuthStore } from '../../store/authStore';
+import { useCalendarStore } from '../../store/calendarStore';
 import { FormRunner } from '../../components/forms/FormRunner';
-import { FONTS, uid, type Ending, type FormConfig } from '../../lib/forms/schema';
+import { FONTS, previewSlots, uid, type Ending, type FormConfig } from '../../lib/forms/schema';
 import { QuestionsTab, TagPicker, inp, lbl } from './QuestionsTab';
 import { FormResults } from './FormResults';
 import { formUrl } from '../../lib/forms/url';
@@ -21,13 +22,21 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'results', label: 'Resultados' },
 ];
 
-const Phone = ({ config, target }: { config: FormConfig; target?: number | string }) => (
-  <div className="mx-auto w-[300px] h-[600px] rounded-[2.4rem] border-[10px] border-slate-900 bg-slate-900 shadow-xl overflow-hidden">
-    <div className="w-full h-full rounded-[1.7rem] overflow-y-auto bg-white">
-      <FormRunner config={config} mode="preview" previewTarget={target} embedded />
+const Phone = ({ config, target }: { config: FormConfig; target?: number | string }) => {
+  // Prévia da agenda com os compromissos reais do Calendário desta agência
+  const events = useCalendarStore(s => s.events);
+  const loadSlots = useCallback(async (questionId: string) => {
+    const q = config.questions.find(x => x.id === questionId);
+    return previewSlots(q?.schedule, new Date(), events);
+  }, [config.questions, events]);
+  return (
+    <div className="mx-auto w-[300px] h-[600px] rounded-[2.4rem] border-[10px] border-slate-900 bg-slate-900 shadow-xl overflow-hidden">
+      <div className="w-full h-full rounded-[1.7rem] overflow-y-auto bg-white">
+        <FormRunner config={config} mode="preview" previewTarget={target} loadSlots={loadSlots} embedded />
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export const FormBuilder = ({ formId, onBack }: { formId: string; onBack: () => void }) => {
   const { forms, companySlug, loaded, saveForm, setStatus, setCapiSecret } = useFormsStore();

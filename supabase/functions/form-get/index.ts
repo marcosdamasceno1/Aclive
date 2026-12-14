@@ -63,7 +63,7 @@ const publicConfig = (raw: unknown) => {
       ...q,
       // Não expõe quem é o responsável pela agenda
       schedule: q.schedule && typeof q.schedule === 'object'
-        ? Object.fromEntries(Object.entries(q.schedule as Record<string, unknown>).filter(([k]) => k !== 'assignedTo' && k !== 'assignedToName'))
+        ? Object.fromEntries(Object.entries(q.schedule as Record<string, unknown>).filter(([k]) => !['assignedTo', 'assignedToName', 'assignees'].includes(k)))
         : undefined,
       options: Array.isArray(q.options)
         ? q.options.map((o: Record<string, unknown>) => ({ id: o.id, label: o.label, imageUrl: o.imageUrl, action: o.action, endingId: o.endingId }))

@@ -27,12 +27,22 @@ export interface ScheduleSettings {
   minNoticeHours: number;
   /** Quantos dias à frente aparecem para escolha */
   maxDays: number;
-  /** Agenda de quem: 'all' (agência) ou id do usuário responsável */
+  /** Profissionais que atendem. Vazio = agenda da agência inteira. O horário
+   *  fica livre se pelo menos um deles estiver livre; o compromisso vai para
+   *  quem estiver livre (dividindo entre eles). */
+  assignees?: { id: string; name: string }[];
+  /** Compromissos sem horário (dia inteiro) bloqueiam o dia todo */
+  blockAllDay?: boolean;
+  /** Formato antigo (um só responsável) */
   assignedTo?: string;
   assignedToName?: string;
 }
 
-export interface SlotDay { date: string; slots: string[] }
+/** Um dia da agenda: horários livres e preenchidos (só a hora, nunca o compromisso) */
+export interface SlotDay { date: string; slots: string[]; busy?: string[] }
+
+/** Compromisso usado na prévia do construtor */
+export interface BusyEvent { date: string; endDate?: string | null; startTime?: string | null; endTime?: string | null; assignedTo?: string | null }
 
 export interface ChoiceOption {
   id: string;
@@ -156,8 +166,14 @@ export const newQuestion = (type: QuestionType): Question => {
 
 export const defaultSchedule = (): ScheduleSettings => ({
   duration: 30, interval: 30, days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00',
-  breakStart: '12:00', breakEnd: '13:00', minNoticeHours: 2, maxDays: 14, assignedTo: 'all', assignedToName: 'Todos',
+  breakStart: '12:00', breakEnd: '13:00', minNoticeHours: 2, maxDays: 14, assignees: [], blockAllDay: true,
 });
+
+/** Ids dos profissionais da agenda (vazio = agência inteira) */
+export const schedulePeople = (s: ScheduleSettings): string[] => {
+  if (s.assignees?.length) return s.assignees.map(a => a.id).filter(id => id && id !== 'all');
+  return s.assignedTo && s.assignedTo !== 'all' ? [s.assignedTo] : [];
+};
 
 export const defaultConfig = (agencyName = ''): FormConfig => ({
   version: 1,
@@ -298,29 +314,42 @@ const toMin = (hm?: string) => {
 const toHm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
 /**
- * Horários da prévia do construtor (sem consultar a agenda). Na página
- * pública, os horários livres vêm do banco (get_form_slots), que também
- * desconta os compromissos já marcados.
+ * Agenda da prévia do construtor, com a mesma regra do banco
+ * (get_form_slots). Na página pública a agenda vem do banco.
  */
-export const previewSlots = (s: ScheduleSettings | undefined, now = new Date()): SlotDay[] => {
+export const previewSlots = (s: ScheduleSettings | undefined, now = new Date(), events: BusyEvent[] = []): SlotDay[] => {
   const st = { ...defaultSchedule(), ...(s ?? {}) };
   const start = toMin(st.start) ?? 540, end = toMin(st.end) ?? 1080;
   const bs = toMin(st.breakStart), be = toMin(st.breakEnd);
   const dur = Math.max(10, st.duration), step = Math.max(10, st.interval || st.duration);
+  const people = schedulePeople(st);
+  const allDay = st.blockAllDay !== false;
   const out: SlotDay[] = [];
   const minTime = now.getTime() + st.minNoticeHours * 3600_000;
   for (let i = 0; i <= Math.min(60, st.maxDays); i++) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
     const iso = ((d.getDay() + 6) % 7) + 1;
     if (!st.days.includes(iso)) continue;
-    const slots: string[] = [];
+    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const evs = events.flatMap(e => {
+      const who = e.assignedTo || 'all';
+      if (e.date.slice(0, 10) > date || (e.endDate || e.date).slice(0, 10) < date) return [];
+      if (people.length && who !== 'all' && !people.includes(who)) return [];
+      const s0 = toMin(e.startTime ?? undefined);
+      if (s0 == null) return allDay ? [{ who, s: 0, e: 1440 }] : [];
+      const e0 = toMin(e.endTime ?? undefined);
+      return [{ who, s: s0, e: e0 != null && e0 > s0 ? e0 : Math.min(s0 + 30, 1439) }];
+    });
+    const overlaps = (m: number, who?: string) => evs.some(x => (!who || x.who === who || x.who === 'all') && m < x.e && m + dur > x.s);
+    const slots: string[] = [], busy: string[] = [];
     for (let m = start; m + dur <= end; m += step) {
       if (bs != null && be != null && m < be && m + dur > bs) continue;
       const t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(m / 60), m % 60).getTime();
       if (t < minTime) continue;
-      slots.push(toHm(m));
+      const free = people.length ? people.some(p => !overlaps(m, p)) : !overlaps(m);
+      (free ? slots : busy).push(toHm(m));
     }
-    if (slots.length) out.push({ date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, slots });
+    if (slots.length || busy.length) out.push({ date, slots, busy });
   }
   return out;
 };

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   DndContext, DragOverlay, MouseSensor, TouchSensor, useSensor, useSensors, closestCenter,
   useDraggable, useDroppable,
@@ -11,8 +11,10 @@ import {
   Type, AlignLeft, User, Mail, Phone, CircleDot, CheckSquare, Image as ImageIcon, Hash, Calendar, MessageSquare, CalendarClock,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
+import { useProfessionalsStore } from '../../store/professionalsStore';
+import { agendaPeople } from '../../lib/agendaPeople';
 import {
-  QUESTION_TYPES, defaultSchedule, isChoice, newQuestion, uid,
+  QUESTION_TYPES, defaultSchedule, isChoice, newQuestion, schedulePeople, uid,
   type ChoiceOption, type FormConfig, type Question, type QuestionType, type ScheduleSettings,
 } from '../../lib/forms/schema';
 import { colorOf, type LeadTag } from '../../store/leadBoardsStore';
@@ -30,23 +32,51 @@ const WEEKDAYS: [number, string][] = [[1, 'Seg'], [2, 'Ter'], [3, 'Qua'], [4, 'Q
 
 const ScheduleEditor = ({ value, onChange }: { value?: ScheduleSettings; onChange: (s: ScheduleSettings) => void }) => {
   const users = useAuthStore(st => st.users);
+  const professionals = useProfessionalsStore(st => st.professionals);
+  const activeUsers = useMemo(() => agendaPeople(users, professionals), [users, professionals]);
   const sch = { ...defaultSchedule(), ...(value ?? {}) };
   const set = (patch: Partial<ScheduleSettings>) => onChange({ ...sch, ...patch });
+  const people = schedulePeople(sch);
+  // Formato antigo (um responsável) vira lista na primeira edição
+  const selected = sch.assignees?.length ? sch.assignees
+    : people.map(id => ({ id, name: sch.assignedToName || activeUsers.find(u => u.id === id)?.name || '' }));
   return (
     <div className="space-y-4 border-t border-slate-100 pt-4">
       <p className="text-xs text-slate-500 bg-emerald-50 border border-emerald-100 rounded-lg p-2.5">
-        O lead vê só os horários livres. Compromissos com horário no Calendário bloqueiam o horário, e o agendamento cai no Calendário na hora.
+        O lead vê a agenda com os horários livres e os preenchidos. Tudo o que estiver no Calendário aparece como
+        "Preenchido" (só a hora, nunca o compromisso), e o agendamento cai no Calendário na hora.
       </p>
       <div>
-        <label className={lbl}>Agenda de quem</label>
-        <select value={sch.assignedTo ?? 'all'} onChange={e => {
-          const id = e.target.value;
-          set({ assignedTo: id, assignedToName: id === 'all' ? 'Todos' : users.find(u => u.id === id)?.name ?? '' });
-        }} className={inp}>
-          <option value="all">Agência (todos os compromissos)</option>
-          {users.filter(u => u.active !== false).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
-        </select>
+        <label className={lbl}>Profissionais que atendem</label>
+        <div className="rounded-lg border border-slate-200 divide-y divide-slate-100 max-h-56 overflow-y-auto">
+          {activeUsers.length === 0 && <p className="text-xs text-slate-400 p-2.5">Nenhum usuário ou profissional cadastrado.</p>}
+          {activeUsers.map(u => {
+            const on = people.includes(u.id);
+            return (
+              <label key={u.id} className="flex items-center gap-2.5 px-2.5 py-2 text-sm cursor-pointer hover:bg-slate-50">
+                <input type="checkbox" checked={on} className="w-4 h-4 accent-blue-600"
+                  onChange={() => set({
+                    assignees: on ? selected.filter(a => a.id !== u.id) : [...selected, { id: u.id, name: u.name }],
+                    assignedTo: undefined, assignedToName: undefined,
+                  })} />
+                <span className="flex-1 text-slate-700">{u.name}</span>
+                <span className="text-[11px] text-slate-400">{u.detail}</span>
+              </label>
+            );
+          })}
+        </div>
+        <p className="text-[11px] text-slate-500 mt-1.5">
+          {people.length === 0
+            ? 'Nenhum marcado: usa a agenda da agência inteira (qualquer compromisso bloqueia o horário).'
+            : people.length === 1
+              ? 'O horário fica preenchido quando esse profissional tem compromisso.'
+              : `O horário só fica preenchido quando os ${people.length} estão ocupados. Cada agendamento vai para um profissional livre, dividindo entre eles.`}
+        </p>
       </div>
+      <label className="flex items-start gap-2.5 text-sm text-slate-700 cursor-pointer">
+        <input type="checkbox" checked={sch.blockAllDay !== false} onChange={e => set({ blockAllDay: e.target.checked })} className="w-4 h-4 mt-0.5 accent-blue-600" />
+        <span>Compromissos sem horário (dia inteiro) bloqueiam o dia todo</span>
+      </label>
       <div>
         <label className={lbl}>Dias de atendimento</label>
         <div className="flex flex-wrap gap-1.5">

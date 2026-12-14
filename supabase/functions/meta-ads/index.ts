@@ -236,11 +236,18 @@ export class MetaClient {
 const backoff = (attempt: number) => Math.min(2 ** attempt * 2_000, 30_000) + Math.floor(Math.random() * 1_000);
 
 // ═══ Contas, campanhas e insights ════════════════════════════════════════════
-type MetaAdAccount = { id: string; name: string; currency: string; timezone_name: string; account_status: number; business?: { name?: string } };
+type MetaAdAccount = { id: string; name: string; currency: string; timezone_name: string; account_status: number; business_name?: string };
 type MetaCampaign = { id: string; name: string; objective?: string; status?: string; effective_status?: string; daily_budget?: string; lifetime_budget?: string; start_time?: string; stop_time?: string; updated_time?: string };
 
-export const listAdAccounts = (c: MetaClient) =>
-  c.getAll<MetaAdAccount>('me/adaccounts', { fields: 'id,name,currency,timezone_name,account_status,business{id,name}' });
+// Só campos liberados com ads_read (o objeto "business" exige business_management).
+export const listAdAccounts = async (c: MetaClient) => {
+  try {
+    return await c.getAll<MetaAdAccount>('me/adaccounts', { fields: 'id,name,currency,timezone_name,account_status,business_name' });
+  } catch (err) {
+    if (!(err instanceof MetaApiError) || err.code !== 100) throw err;
+    return c.getAll<MetaAdAccount>('me/adaccounts', { fields: 'id,name,currency,timezone_name,account_status' });
+  }
+};
 export const listCampaigns = (c: MetaClient, accountId: string) =>
   c.getAll<MetaCampaign>(`${accountId}/campaigns`, { fields: 'id,name,objective,status,effective_status,daily_budget,lifetime_budget,start_time,stop_time,updated_time' });
 
@@ -331,7 +338,7 @@ async function upsertAccounts(sb: DB, conn: Conn, accounts: MetaAdAccount[]) {
   if (!accounts.length) return;
   const { error } = await sb.from('meta_ad_accounts').upsert(accounts.map(a => ({
     company_id: conn.company_id, id: a.id, connection_id: conn.id, name: a.name, currency: a.currency,
-    timezone_name: a.timezone_name, account_status: a.account_status, business_name: a.business?.name ?? null,
+    timezone_name: a.timezone_name, account_status: a.account_status, business_name: a.business_name || null,
     updated_at: new Date().toISOString(),
   })), { onConflict: 'company_id,id', ignoreDuplicates: false });
   if (error) throw new Error(`contas: ${error.message}`);
@@ -596,7 +603,7 @@ export async function handle(req: Request, sbIn?: DB): Promise<Response> {
       const label = String(body.label ?? '').trim().slice(0, 80) || 'Meta Ads';
       if (!TOKEN_RE.test(token)) return json({ error: 'Token em formato inválido.' }, 400);
       const { count } = await sb.from('meta_connections').select('id', { count: 'exact', head: true }).eq('company_id', company);
-      if ((count ?? 0) >= 10) return json({ error: 'Limite de 10 conexões por agência.' }, 400);
+      if ((count ?? 0) >= 10) return json({ error: 'Limite de 10 conexões por agência. Remova uma antes.' }, 400);
       SECRETS.add(token);
       let info;
       try { info = await inspectToken(token); }
@@ -605,11 +612,19 @@ export async function handle(req: Request, sbIn?: DB): Promise<Response> {
       if (info.scopes && !info.scopes.includes('ads_read') && !info.scopes.includes('ads_management')) {
         return json({ error: 'O token não tem a permissão ads_read. Gere de novo marcando ads_read.' }, 400);
       }
-      const { data: conn, error } = await sb.from('meta_connections').insert({
-        company_id: company, label, token_encrypted: await encrypt(token), token_type: info.type,
-        meta_user_id: info.me.id, meta_user_name: info.me.name ?? null, scopes: info.scopes, expires_at: info.expiresAt,
-        created_by: user.id,
-      }).select('id, company_id, label, token_encrypted, status, discovered_at').single();
+      // Mesmo usuário da Meta já conectado nesta agência: troca o token em vez de duplicar
+      const fields = {
+        label, token_encrypted: await encrypt(token), token_type: info.type, meta_user_id: info.me.id,
+        meta_user_name: info.me.name ?? null, scopes: info.scopes, expires_at: info.expiresAt,
+        status: 'active', last_error: null, updated_at: new Date().toISOString(),
+      };
+      const { data: same } = await sb.from('meta_connections').select('id').eq('company_id', company).eq('meta_user_id', info.me.id)
+        .order('created_at').limit(1).maybeSingle();
+      const { data: conn, error } = same
+        ? await sb.from('meta_connections').update(fields).eq('id', same.id).eq('company_id', company)
+            .select('id, company_id, label, token_encrypted, status, discovered_at').single()
+        : await sb.from('meta_connections').insert({ ...fields, company_id: company, created_by: user.id })
+            .select('id, company_id, label, token_encrypted, status, discovered_at').single();
       if (error || !conn) return json({ error: 'Não foi possível salvar a conexão.' }, 500);
       let accounts = 0;
       try { accounts = await discover(sb, conn as Conn, new MetaClient(token, Date.now() + 40_000)); }

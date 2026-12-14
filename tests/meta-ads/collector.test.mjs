@@ -40,9 +40,11 @@ before(async () => {
 
     if (path === 'me') return json(res, 200, { id: 'su1', name: 'Conversions API System User' });
     if (path === 'me/adaccounts') {
+      // Igual à Meta real: o objeto "business" exige business_management (token só com ads_read)
+      if ((u.searchParams.get('fields') ?? '').includes('business{')) return json(res, 400, { error: { message: '(#100) Requires business_management permission to access the field.', code: 100 } });
       if (token === OTHER) return json(res, 200, { data: [{ id: 'act_9', name: 'Outra agência', currency: 'BRL', timezone_name: 'America/Sao_Paulo', account_status: 1 }] });
       // duas páginas
-      if (!u.searchParams.get('after')) return json(res, 200, { data: [{ id: 'act_1', name: 'Cliente A', currency: 'BRL', timezone_name: 'America/Sao_Paulo', account_status: 1, business: { name: 'A' } }], paging: { cursors: { after: 'p2' }, next: 'http://next' } });
+      if (!u.searchParams.get('after')) return json(res, 200, { data: [{ id: 'act_1', name: 'Cliente A', currency: 'BRL', timezone_name: 'America/Sao_Paulo', account_status: 1, business_name: 'A' }], paging: { cursors: { after: 'p2' }, next: 'http://next' } });
       return json(res, 200, { data: [{ id: 'act_2', name: 'Cliente B (desativada)', currency: 'BRL', timezone_name: 'America/Sao_Paulo', account_status: 2 }] });
     }
     if (/^act_\d+\/campaigns$/.test(path)) return json(res, 200, { data: [{ id: 'c1', name: 'Campanha 1', effective_status: 'ACTIVE', daily_budget: '5000' }] });
@@ -109,6 +111,7 @@ test('coleta completa: contas, intraday com nova tentativa, histórico assíncro
   // Contas descobertas com paginação; a desativada existe mas não é sincronizada
   const accA = sb.tables.meta_ad_accounts.filter(a => a.company_id === 'agencia-A').map(a => a.id).sort();
   assert.deepEqual(accA, ['act_1', 'act_2']);
+  assert.equal(sb.tables.meta_ad_accounts.find(a => a.id === 'act_1').business_name, 'A');
   assert.ok(sb.tables.meta_ad_accounts.find(a => a.id === 'act_1').last_synced_at);
   assert.equal(sb.tables.meta_ad_accounts.find(a => a.id === 'act_2').last_synced_at, null);
 

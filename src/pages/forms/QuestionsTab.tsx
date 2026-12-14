@@ -8,11 +8,12 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from '@dnd-kit/utilities';
 import {
   GripVertical, MoreHorizontal, Plus, Trash2, Copy, ArrowUp, ArrowDown, X, Ban, ChevronRight, Home,
-  Type, AlignLeft, User, Mail, Phone, CircleDot, CheckSquare, Image as ImageIcon, Hash, Calendar, MessageSquare,
+  Type, AlignLeft, User, Mail, Phone, CircleDot, CheckSquare, Image as ImageIcon, Hash, Calendar, MessageSquare, CalendarClock,
 } from 'lucide-react';
+import { useAuthStore } from '../../store/authStore';
 import {
-  QUESTION_TYPES, isChoice, newQuestion, uid,
-  type ChoiceOption, type FormConfig, type Question, type QuestionType,
+  QUESTION_TYPES, defaultSchedule, isChoice, newQuestion, uid,
+  type ChoiceOption, type FormConfig, type Question, type QuestionType, type ScheduleSettings,
 } from '../../lib/forms/schema';
 import { colorOf, type LeadTag } from '../../store/leadBoardsStore';
 
@@ -22,7 +23,71 @@ export const lbl = 'block text-xs font-semibold text-slate-500 mb-1.5 uppercase 
 const ICONS: Record<QuestionType, React.ElementType> = {
   short_text: Type, long_text: AlignLeft, name: User, email: Mail, phone: Phone,
   single_choice: CircleDot, multi_choice: CheckSquare, image_choice: ImageIcon,
-  number: Hash, date: Calendar, statement: MessageSquare,
+  number: Hash, date: Calendar, statement: MessageSquare, schedule: CalendarClock,
+};
+
+const WEEKDAYS: [number, string][] = [[1, 'Seg'], [2, 'Ter'], [3, 'Qua'], [4, 'Qui'], [5, 'Sex'], [6, 'Sáb'], [7, 'Dom']];
+
+const ScheduleEditor = ({ value, onChange }: { value?: ScheduleSettings; onChange: (s: ScheduleSettings) => void }) => {
+  const users = useAuthStore(st => st.users);
+  const sch = { ...defaultSchedule(), ...(value ?? {}) };
+  const set = (patch: Partial<ScheduleSettings>) => onChange({ ...sch, ...patch });
+  return (
+    <div className="space-y-4 border-t border-slate-100 pt-4">
+      <p className="text-xs text-slate-500 bg-emerald-50 border border-emerald-100 rounded-lg p-2.5">
+        O lead vê só os horários livres. Compromissos com horário no Calendário bloqueiam o horário, e o agendamento cai no Calendário na hora.
+      </p>
+      <div>
+        <label className={lbl}>Agenda de quem</label>
+        <select value={sch.assignedTo ?? 'all'} onChange={e => {
+          const id = e.target.value;
+          set({ assignedTo: id, assignedToName: id === 'all' ? 'Todos' : users.find(u => u.id === id)?.name ?? '' });
+        }} className={inp}>
+          <option value="all">Agência (todos os compromissos)</option>
+          {users.filter(u => u.active !== false).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+        </select>
+      </div>
+      <div>
+        <label className={lbl}>Dias de atendimento</label>
+        <div className="flex flex-wrap gap-1.5">
+          {WEEKDAYS.map(([d, l]) => {
+            const on = sch.days.includes(d);
+            return (
+              <button key={d} type="button" onClick={() => set({ days: on ? sch.days.filter(x => x !== d) : [...sch.days, d].sort() })}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border ${on ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-200 text-slate-500'}`}>{l}</button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div><label className={lbl}>Das</label><input type="time" value={sch.start} onChange={e => set({ start: e.target.value })} className={inp} /></div>
+        <div><label className={lbl}>Até</label><input type="time" value={sch.end} onChange={e => set({ end: e.target.value })} className={inp} /></div>
+        <div><label className={lbl}>Pausa de</label><input type="time" value={sch.breakStart ?? ''} onChange={e => set({ breakStart: e.target.value })} className={inp} /></div>
+        <div><label className={lbl}>Pausa até</label><input type="time" value={sch.breakEnd ?? ''} onChange={e => set({ breakEnd: e.target.value })} className={inp} /></div>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <label className={lbl}>Duração</label>
+          <select value={sch.duration} onChange={e => { const v = Number(e.target.value); set({ duration: v, interval: v }); }} className={inp}>
+            {[15, 20, 30, 45, 60, 90, 120].map(m => <option key={m} value={m}>{m < 60 ? `${m} min` : m === 90 ? '1h30' : `${m / 60} h`}</option>)}
+          </select>
+        </div>
+        <div>
+          <label className={lbl}>Antecedência mínima</label>
+          <select value={sch.minNoticeHours} onChange={e => set({ minNoticeHours: Number(e.target.value) })} className={inp}>
+            {[0, 1, 2, 4, 12, 24, 48].map(h => <option key={h} value={h}>{h === 0 ? 'Nenhuma' : h < 24 ? `${h} h` : `${h / 24} dia(s)`}</option>)}
+          </select>
+        </div>
+        <div className="col-span-2">
+          <label className={lbl}>Mostrar horários dos próximos</label>
+          <select value={sch.maxDays} onChange={e => set({ maxDays: Number(e.target.value) })} className={inp}>
+            {[3, 7, 14, 21, 30, 60].map(d => <option key={d} value={d}>{d} dias</option>)}
+          </select>
+        </div>
+      </div>
+      <p className="text-xs text-slate-500">Horário de Brasília. Coloque o agendamento depois das perguntas que desqualificam: só leads qualificados reservam horário.</p>
+    </div>
+  );
 };
 const typeLabel = (t: QuestionType) => QUESTION_TYPES.find(x => x.type === t)?.label ?? t;
 
@@ -158,6 +223,8 @@ const QuestionEditor = ({ q, config, tags, onChange }: { q: Question; config: Fo
           A primeira pergunta deste tipo vira o {q.type === 'name' ? 'nome' : q.type === 'email' ? 'e-mail' : 'WhatsApp'} do lead em Leads.
         </p>
       )}
+
+      {q.type === 'schedule' && <ScheduleEditor value={q.schedule} onChange={sc => onChange({ ...q, schedule: sc })} />}
 
       {isChoice(q.type) && (
         <div className="space-y-2">

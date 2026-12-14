@@ -9,7 +9,30 @@
 export type QuestionType =
   | 'short_text' | 'long_text' | 'name' | 'email' | 'phone'
   | 'single_choice' | 'multi_choice' | 'image_choice'
-  | 'number' | 'date' | 'statement';
+  | 'number' | 'date' | 'statement' | 'schedule';
+
+/** Regras da pergunta de agendamento (horário de Brasília). */
+export interface ScheduleSettings {
+  /** Duração do compromisso, em minutos */
+  duration: number;
+  /** De quanto em quanto tempo começa um horário (minutos) */
+  interval: number;
+  /** Dias da semana atendidos: 1 = segunda … 7 = domingo */
+  days: number[];
+  start: string;      // 'HH:MM'
+  end: string;        // 'HH:MM'
+  breakStart?: string;
+  breakEnd?: string;
+  /** Antecedência mínima, em horas */
+  minNoticeHours: number;
+  /** Quantos dias à frente aparecem para escolha */
+  maxDays: number;
+  /** Agenda de quem: 'all' (agência) ou id do usuário responsável */
+  assignedTo?: string;
+  assignedToName?: string;
+}
+
+export interface SlotDay { date: string; slots: string[] }
 
 export interface ChoiceOption {
   id: string;
@@ -32,6 +55,7 @@ export interface Question {
   placeholder?: string;
   required: boolean;
   options?: ChoiceOption[];
+  schedule?: ScheduleSettings;
 }
 
 export interface Ending {
@@ -97,6 +121,7 @@ export const QUESTION_TYPES: { type: QuestionType; label: string; hint: string }
   { type: 'image_choice',  label: 'Cartões com imagem', hint: 'Escolha com foto' },
   { type: 'number',        label: 'Número',            hint: 'Só números' },
   { type: 'date',          label: 'Data',              hint: 'Calendário' },
+  { type: 'schedule',      label: 'Agendamento',       hint: 'Horário na agenda' },
   { type: 'statement',     label: 'Tela de texto',     hint: 'Sem resposta' },
 ];
 
@@ -119,6 +144,7 @@ export const newQuestion = (type: QuestionType): Question => {
     case 'number': return { ...base, title: 'Quantos?', placeholder: '0' };
     case 'date':   return { ...base, title: 'Qual a melhor data?' };
     case 'statement': return { ...base, title: 'Antes de continuar…', description: 'Escreva aqui uma mensagem para o visitante.' };
+    case 'schedule': return { ...base, title: 'Escolha o melhor horário para conversarmos', description: 'Horário de Brasília', schedule: defaultSchedule() };
     default:
       return {
         ...base,
@@ -127,6 +153,11 @@ export const newQuestion = (type: QuestionType): Question => {
       };
   }
 };
+
+export const defaultSchedule = (): ScheduleSettings => ({
+  duration: 30, interval: 30, days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00',
+  breakStart: '12:00', breakEnd: '13:00', minNoticeHours: 2, maxDays: 14, assignedTo: 'all', assignedToName: 'Todos',
+});
 
 export const defaultConfig = (agencyName = ''): FormConfig => ({
   version: 1,
@@ -194,6 +225,7 @@ export const validateAnswer = (q: Question, value: string | string[] | undefined
     case 'number': return /^-?\d+([.,]\d+)?$/.test(v) ? null : 'Digite apenas números.';
     case 'date': return /^\d{4}-\d{2}-\d{2}$/.test(v) ? null : 'Escolha uma data.';
     case 'name': return v.length >= 2 ? null : 'Digite seu nome.';
+    case 'schedule': return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v) ? null : 'Escolha um dia e um horário.';
     default: return null;
   }
 };
@@ -249,7 +281,48 @@ export const answerLabel = (q: Question, value: string | string[] | undefined): 
     const chosen = Array.isArray(value) ? value : [value];
     return (q.options ?? []).filter(o => chosen.includes(o.id)).map(o => o.label).join(', ');
   }
+  if (q.type === 'schedule') return formatSlot(String(value));
   return Array.isArray(value) ? value.join(', ') : String(value);
+};
+
+/** '2026-12-15T10:00' → '15/12/2026 às 10:00' */
+export const formatSlot = (v: string): string => {
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]} às ${m[4]}` : v;
+};
+
+const toMin = (hm?: string) => {
+  const m = (hm ?? '').match(/^(\d{2}):(\d{2})$/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+const toHm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+
+/**
+ * Horários da prévia do construtor (sem consultar a agenda). Na página
+ * pública, os horários livres vêm do banco (get_form_slots), que também
+ * desconta os compromissos já marcados.
+ */
+export const previewSlots = (s: ScheduleSettings | undefined, now = new Date()): SlotDay[] => {
+  const st = { ...defaultSchedule(), ...(s ?? {}) };
+  const start = toMin(st.start) ?? 540, end = toMin(st.end) ?? 1080;
+  const bs = toMin(st.breakStart), be = toMin(st.breakEnd);
+  const dur = Math.max(10, st.duration), step = Math.max(10, st.interval || st.duration);
+  const out: SlotDay[] = [];
+  const minTime = now.getTime() + st.minNoticeHours * 3600_000;
+  for (let i = 0; i <= Math.min(60, st.maxDays); i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    const iso = ((d.getDay() + 6) % 7) + 1;
+    if (!st.days.includes(iso)) continue;
+    const slots: string[] = [];
+    for (let m = start; m + dur <= end; m += step) {
+      if (bs != null && be != null && m < be && m + dur > bs) continue;
+      const t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(m / 60), m % 60).getTime();
+      if (t < minTime) continue;
+      slots.push(toHm(m));
+    }
+    if (slots.length) out.push({ date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, slots });
+  }
+  return out;
 };
 
 /** Máscara BR de telefone: (00) 00000-0000 */

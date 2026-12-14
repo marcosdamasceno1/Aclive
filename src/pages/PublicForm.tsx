@@ -8,9 +8,9 @@
  * Cada evento do Pixel leva um eventID que também vai ao servidor, que manda
  * o mesmo evento pela API de Conversões — a Meta conta uma vez só.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FormRunner } from '../components/forms/FormRunner';
-import { normalizeConfig, type Answers, type FormConfig, type Outcome } from '../lib/forms/schema';
+import { normalizeConfig, type Answers, type FormConfig, type Outcome, type SlotDay } from '../lib/forms/schema';
 import { SUPABASE_URL, ANON_KEY } from '../lib/supabaseConfig';
 
 type Fbq = ((...args: unknown[]) => void) & { callMethod?: unknown; queue?: unknown[]; loaded?: boolean; version?: string; push?: unknown };
@@ -119,6 +119,7 @@ export const PublicForm = () => {
   const [state, setState] = useState<'loading' | 'ready' | 'missing'>('loading');
   const [config, setConfig] = useState<FormConfig | null>(null);
   const session = useRef<string | null>(null);
+  const formId = useRef<string | null>(null);
   const pixel = useRef<string | null>(null);
   const submitEvent = useRef<'Lead' | 'CompleteRegistration'>('Lead');
   const tracking = useRef(readTracking());
@@ -139,6 +140,7 @@ export const PublicForm = () => {
     const show = (form: PublicFormData, sessionId: string | null) => {
       const cfg = normalizeConfig(form.config);
       session.current = sessionId;
+      formId.current = form.id ?? null;
       submitEvent.current = cfg.tracking.submitEvent;
       document.title = form.name;
       if (form.pixelId && /^\d{5,20}$/.test(form.pixelId)) {
@@ -214,18 +216,50 @@ export const PublicForm = () => {
     if (sid) void viewDone.current.then(() => call('form-event', { sessionId: sid, type: 'step', step: answered }, true)).catch(() => {});
   };
 
-  const onSubmit = async (answers: Answers, outcome: Outcome, honeypot: string) => {
+  // Horários livres da pergunta de agendamento (direto do banco, sem esperar função)
+  const loadSlots = useCallback(async (questionId: string): Promise<SlotDay[] | null> => {
+    if (!formId.current) return null;
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/get_form_slots`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}` },
+      body: JSON.stringify({ p_form_id: formId.current, p_question_id: questionId }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json() as { days?: SlotDay[] } | null;
+    return data?.days ?? null;
+  }, []);
+
+  const firePixel = (outcome: Outcome, eventId: string) => {
+    if (!pixel.current) return;
+    if (outcome.outcome === 'qualified') window.fbq?.('track', submitEvent.current, {}, { eventID: eventId });
+    else window.fbq?.('trackCustom', 'LeadDisqualified', {}, { eventID: eventId });
+  };
+
+  const onSubmit = async (answers: Answers, outcome: Outcome, honeypot: string): Promise<{ error?: string; questionId?: string }> => {
     const eventId = newEventId('ld');
-    // As respostas já foram validadas na tela com as mesmas regras do servidor:
-    // mostra o obrigado na hora e envia em segundo plano, com novas tentativas.
-    void sendWithRetry({
+    const body = {
       agency, form: formSlug, sessionId: session.current, answers, honeypot, eventId,
       fbp: cookie('_fbp'), fbc: fbcValue(), sourceUrl: window.location.href, tracking: tracking.current,
-    });
-    if (pixel.current) {
-      if (outcome.outcome === 'qualified') window.fbq?.('track', submitEvent.current, {}, { eventID: eventId });
-      else window.fbq?.('trackCustom', 'LeadDisqualified', {}, { eventID: eventId });
+    };
+    // Com agendamento, o horário precisa ser confirmado antes do obrigado
+    // (outra pessoa pode ter acabado de reservar o mesmo horário).
+    const scheduleQ = config?.questions.find(q => q.type === 'schedule' && answers[q.id]);
+    if (scheduleQ && outcome.outcome === 'qualified') {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const { ok, status } = await call('form-submit', body, true);
+          if (ok) { firePixel(outcome, eventId); return {}; }
+          if (status === 409) return { error: 'Esse horário acabou de ser reservado. Escolha outro.', questionId: scheduleQ.id };
+          if (status === 429) return { error: 'Muitos envios seguidos. Aguarde alguns minutos e tente de novo.' };
+          if (status < 500) return { error: 'Não foi possível concluir. Revise as respostas e tente de novo.' };
+        } catch { /* sem internet: tenta de novo */ }
+        await new Promise(res => setTimeout(res, 1500 * (attempt + 1)));
+      }
+      return { error: 'Sem conexão. Verifique a internet e toque em Enviar de novo.' };
     }
+    // Sem agendamento: obrigado na hora, envio em segundo plano com novas tentativas.
+    void sendWithRetry(body);
+    firePixel(outcome, eventId);
     return {};
   };
 
@@ -242,7 +276,7 @@ export const PublicForm = () => {
       </div>
     );
   }
-  return <FormRunner config={config} mode="live" onStart={onStart} onStep={onStep} onSubmit={onSubmit} />;
+  return <FormRunner config={config} mode="live" onStart={onStart} onStep={onStep} onSubmit={onSubmit} loadSlots={loadSlots} />;
 };
 
 export default PublicForm;

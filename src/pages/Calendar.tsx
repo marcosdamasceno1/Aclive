@@ -50,7 +50,7 @@ function colorChip(color: string) {
 }
 
 const emptyForm = {
-  title: '', description: '', date: '', endDate: '',
+  title: '', description: '', date: '', endDate: '', startTime: '', endTime: '',
   color: 'blue', assignedTo: 'all', assignedToName: 'Todos',
   priority: 'medium' as Priority,
 };
@@ -85,7 +85,7 @@ export const Calendar = () => {
       const start = e.date;
       const end = e.endDate || e.date;
       return ds >= start && ds <= end;
-    });
+    }).sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
   }
 
   // Agenda do mês (lista exibida no celular, onde as células são estreitas demais).
@@ -93,7 +93,7 @@ export const Calendar = () => {
   const monthEnd = toDateStr(new Date(year, month + 1, 0));
   const monthAgenda = visibleEvents
     .filter(e => e.date <= monthEnd && (e.endDate || e.date) >= monthStart)
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''));
 
   function prevMonth() {
     if (month === 0) { setMonth(11); setYear(y => y - 1); }
@@ -115,7 +115,7 @@ export const Calendar = () => {
     setEditingId(ev.id);
     setForm({
       title: ev.title, description: ev.description || '',
-      date: ev.date, endDate: ev.endDate || '',
+      date: ev.date, endDate: ev.endDate || '', startTime: ev.startTime || '', endTime: ev.endTime || '',
       color: ev.color, assignedTo: ev.assignedTo,
       assignedToName: ev.assignedToName, priority: ev.priority,
     });
@@ -140,6 +140,10 @@ export const Calendar = () => {
       description: form.description.trim() || undefined,
       date: form.date,
       endDate: form.endDate || undefined,
+      // Só envia horário quando preenchido (compromisso com hora bloqueia a agenda dos formulários)
+      ...(form.startTime || (editingId && events.find(ev => ev.id === editingId)?.startTime)
+        ? { startTime: form.startTime || null, endTime: form.startTime ? (form.endTime || null) : null }
+        : {}),
       color: form.color,
       assignedTo: form.assignedTo,
       assignedToName: form.assignedToName,
@@ -254,7 +258,7 @@ export const Calendar = () => {
                       onClick={e => { e.stopPropagation(); setViewingEvent(ev); }}
                       className={`w-full text-left text-xs px-1.5 py-0.5 rounded border truncate font-medium transition-opacity hover:opacity-80 ${colorChip(ev.color)}`}
                     >
-                      {ev.title}
+                      {ev.startTime ? <span className="font-bold mr-1">{ev.startTime}</span> : null}{ev.title}
                     </button>
                   ))}
                   {dayEvents.length > 2 && (
@@ -292,6 +296,7 @@ export const Calendar = () => {
                   <span className="block text-sm font-medium text-slate-900 truncate">{ev.title}</span>
                   <span className="block text-xs text-slate-500">
                     {formatDisplay(ev.date)}{ev.endDate && ev.endDate !== ev.date ? ` – ${formatDisplay(ev.endDate)}` : ''}
+                    {ev.startTime ? ` · ${ev.startTime}${ev.endTime ? `–${ev.endTime}` : ''}` : ''}
                     {ev.assignedToName ? ` · ${ev.assignedToName}` : ''}
                   </span>
                 </span>
@@ -324,8 +329,11 @@ export const Calendar = () => {
               </button>
             </div>
             <div className="p-5 space-y-3">
+              {viewingEvent.source === 'form' && (
+                <p className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-2.5 py-1.5">Agendado pelo lead no formulário</p>
+              )}
               {viewingEvent.description && (
-                <p className="text-slate-500 text-sm">{viewingEvent.description}</p>
+                <p className="text-slate-500 text-sm whitespace-pre-line">{viewingEvent.description}</p>
               )}
               <div className="grid grid-cols-2 gap-3">
                 <div className="bg-slate-50 rounded-lg p-3">
@@ -335,6 +343,7 @@ export const Calendar = () => {
                     {viewingEvent.endDate && viewingEvent.endDate !== viewingEvent.date
                       ? ` → ${formatDisplay(viewingEvent.endDate)}`
                       : ''}
+                    {viewingEvent.startTime ? ` · ${viewingEvent.startTime}${viewingEvent.endTime ? `–${viewingEvent.endTime}` : ''}` : ''}
                   </p>
                 </div>
                 <div className="bg-slate-50 rounded-lg p-3">
@@ -472,6 +481,22 @@ export const Calendar = () => {
                   />
                 </div>
               </div>
+
+              {/* Horário (opcional) */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Horário início</label>
+                  <input type="time" value={form.startTime} onChange={e => setForm(f => ({ ...f, startTime: e.target.value }))}
+                    className="w-full px-3 py-2.5 bg-slate-100 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Horário fim</label>
+                  <input type="time" value={form.endTime} min={form.startTime || undefined} disabled={!form.startTime}
+                    onChange={e => setForm(f => ({ ...f, endTime: e.target.value }))}
+                    className="w-full px-3 py-2.5 bg-slate-100 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50" />
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500 -mt-2">Sem horário = dia inteiro. Compromissos com horário bloqueiam esse horário nos formulários de agendamento.</p>
 
               {/* Assignee */}
               <div>

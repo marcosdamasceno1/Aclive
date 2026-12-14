@@ -185,6 +185,12 @@ export interface CalendarEvent {
   assignedToName: string;
   priority: Priority;
   createdAt: string;
+  /** Horário 'HH:MM' (vazio = dia inteiro) */
+  startTime?: string | null;
+  endTime?: string | null;
+  /** Lead que agendou pelo formulário */
+  leadId?: string | null;
+  source?: string | null;
 }
 
 export interface AuditLog {

@@ -84,6 +84,7 @@ const validate = (q: Question, value: unknown): string | null => {
     case 'number': return /^-?\d+([.,]\d+)?$/.test(v) ? null : 'número';
     case 'date': return /^\d{4}-\d{2}-\d{2}$/.test(v) ? null : 'data';
     case 'name': return v.length >= 2 ? null : 'nome';
+    case 'schedule': return /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(v) ? null : 'horário';
     default: return null;
   }
 };
@@ -96,6 +97,10 @@ const disqualifying = (q: Question, value: unknown): Option | null => {
 
 const label = (q: Question, value: unknown): string => {
   if (value == null) return '';
+  if (q.type === 'schedule') {
+    const m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})$/);
+    return m ? `${m[3]}/${m[2]}/${m[1]} às ${m[4]}` : String(value);
+  }
   if (isChoice(q.type)) {
     const chosen = Array.isArray(value) ? value.map(String) : [String(value)];
     return (q.options ?? []).filter(o => chosen.includes(o.id)).map(o => o.label).join(', ');
@@ -254,6 +259,30 @@ Deno.serve(async (req) => {
       board_id: boardId, stage_id: stage?.id ?? null, tag_ids: tagIds, form_id: form.id,
       answers: readable, tracking, created_at: new Date().toISOString(),
     };
+    // ── Agendamento: reserva o horário com trava antes de gravar o lead ──
+    // Só leads qualificados reservam. Se outro lead pegou o horário, devolve
+    // 409 e a página volta para a escolha de horário.
+    let bookedEventId: string | null = null;
+    const scheduleQ = asked.find(q => q.type === 'schedule' && typeof answers[q.id] === 'string');
+    if (scheduleQ && outcome === 'qualified') {
+      const [day, time] = String(answers[scheduleQ.id]).split('T');
+      const details = [
+        phone ? `WhatsApp: ${phone}` : '', email ? `E-mail: ${email}` : '',
+        ...readable.filter(r => r.question !== scheduleQ.title.slice(0, 200)).slice(0, 10).map(r => `${r.question}: ${r.answer}`),
+        tracking.utm_campaign ? `Campanha: ${tracking.utm_campaign}` : '',
+      ].filter(Boolean).join('\n');
+      const { data: evId, error: bookErr } = await admin.rpc('book_form_slot', {
+        p_form_id: form.id, p_question_id: scheduleQ.id, p_date: day, p_time: time,
+        p_lead_id: leadId, p_title: `📅 ${name} — ${form.name}`.slice(0, 200), p_description: details,
+      });
+      if (bookErr) {
+        if (/slot_taken/.test(bookErr.message)) return json({ error: 'slot_taken', questionId: scheduleQ.id }, 409);
+        console.error('[form-submit] agendamento falhou:', bookErr.message);
+        return json({ error: 'Não foi possível agendar. Tente novamente.' }, 500);
+      }
+      bookedEventId = (evId as string) ?? null;
+    }
+
     // Grava em até 3 tentativas: a tabela leads de cada instalação pode ter
     // regras próprias (ex.: lista fechada de origens). O lead nunca se perde.
     const attempts: Record<string, unknown>[] = [
@@ -273,7 +302,11 @@ Deno.serve(async (req) => {
       leadErr = error;
       console.error('[form-submit] lead insert falhou:', error.code, error.message, error.details ?? '');
     }
-    if (leadErr) return json({ error: 'Não foi possível salvar. Tente novamente.', code: leadErr.code ?? null }, 500);
+    if (leadErr) {
+      // Sem lead, desfaz a reserva para o horário voltar a ficar livre
+      if (bookedEventId) await admin.from('calendar_events').delete().eq('id', bookedEventId);
+      return json({ error: 'Não foi possível salvar. Tente novamente.', code: leadErr.code ?? null }, 500);
+    }
 
     const sessionId = typeof body.sessionId === 'string' && UUID_RE.test(body.sessionId) ? body.sessionId : null;
     const { data: sub } = await admin.from('form_submissions').insert({

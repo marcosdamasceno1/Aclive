@@ -4,11 +4,75 @@
  * Mantenha leve: a página pública carrega só este componente + schema.ts.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Answers, FormConfig, Outcome, Question } from '../../lib/forms/schema';
+import type { Answers, FormConfig, Outcome, Question, SlotDay } from '../../lib/forms/schema';
 import {
   COUNTRIES, computeOutcome, disqualifyingOption, fontFamily, isChoice,
-  maskPhoneBR, onlyDigits, safeUrl, validateAnswer,
+  maskPhoneBR, onlyDigits, previewSlots, safeUrl, validateAnswer,
 } from '../../lib/forms/schema';
+
+const WEEK = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+/** Escolha de dia e horário livres da agenda da agência. */
+const ScheduleField = ({ q, value, onChange, load, primary, text, version }: {
+  q: Question; value: string; onChange: (v: string) => void;
+  load?: (questionId: string) => Promise<SlotDay[] | null>; primary: string; text: string; version: number;
+}) => {
+  const [days, setDays] = useState<SlotDay[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [day, setDay] = useState<string>(value ? value.slice(0, 10) : '');
+
+  useEffect(() => {
+    let alive = true;
+    const p = load ? load(q.id) : Promise.resolve(previewSlots(q.schedule));
+    p.then(d => {
+      if (!alive) return;
+      if (!d) { setFailed(true); setDays([]); return; }
+      setFailed(false);
+      setDays(d);
+      setDay(cur => (cur && d.some(x => x.date === cur) ? cur : d[0]?.date ?? ''));
+    }).catch(() => { if (alive) { setFailed(true); setDays([]); } });
+    return () => { alive = false; };
+  }, [q.id, q.schedule, load, version]);
+
+  if (days === null) return <p className="text-sm opacity-60">Carregando horários…</p>;
+  if (days.length === 0) {
+    return <p className="text-sm opacity-70">{failed ? 'Não foi possível carregar os horários. Atualize a página.' : 'Nenhum horário disponível nos próximos dias.'}</p>;
+  }
+  const selectedDay = days.find(d => d.date === day) ?? days[0];
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+        {days.map(d => {
+          const dt = new Date(`${d.date}T12:00:00`);
+          const on = d.date === selectedDay.date;
+          return (
+            <button key={d.date} type="button" onClick={() => setDay(d.date)}
+              className="flex-shrink-0 w-16 rounded-xl border-2 py-2 text-center transition-all"
+              style={{ borderColor: on ? primary : 'rgba(127,127,127,.3)', background: on ? primary : 'transparent', color: on ? '#fff' : text }}>
+              <span className="block text-[11px] uppercase opacity-80">{WEEK[dt.getDay()]}</span>
+              <span className="block text-lg font-bold leading-tight">{dt.getDate()}</span>
+              <span className="block text-[11px] opacity-80">{MONTHS[dt.getMonth()]}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+        {selectedDay.slots.map(t => {
+          const v = `${selectedDay.date}T${t}`;
+          const on = value === v;
+          return (
+            <button key={t} type="button" onClick={() => onChange(v)}
+              className="rounded-lg border-2 py-2.5 text-sm font-semibold transition-all"
+              style={{ borderColor: on ? primary : 'rgba(127,127,127,.3)', background: on ? `${primary}1a` : 'transparent', color: on ? primary : text }}>
+              {t}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
 
 type Screen = { kind: 'welcome' } | { kind: 'question'; index: number } | { kind: 'ending'; endingId: string };
 
@@ -19,14 +83,17 @@ export interface FormRunnerProps {
   previewTarget?: number | string;
   onStart?: () => void;
   onStep?: (answeredCount: number) => void;
-  onSubmit?: (answers: Answers, outcome: Outcome, honeypot: string) => Promise<{ error?: string }>;
+  onSubmit?: (answers: Answers, outcome: Outcome, honeypot: string) => Promise<{ error?: string; questionId?: string }>;
+  /** Horários livres de uma pergunta de agendamento (na prévia, gerados localmente) */
+  loadSlots?: (questionId: string) => Promise<SlotDay[] | null>;
   /** Altura fixa (prévia dentro do celular) em vez de tela cheia */
   embedded?: boolean;
 }
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
-export const FormRunner = ({ config, mode, previewTarget, onStart, onStep, onSubmit, embedded }: FormRunnerProps) => {
+export const FormRunner = ({ config, mode, previewTarget, onStart, onStep, onSubmit, loadSlots, embedded }: FormRunnerProps) => {
+  const [slotsVersion, setSlotsVersion] = useState(0);
   const questions = config.questions;
   const initial: Screen = config.welcome.enabled ? { kind: 'welcome' } : { kind: 'question', index: 0 };
   const [screen, setScreen] = useState<Screen>(initial);
@@ -88,7 +155,18 @@ export const FormRunner = ({ config, mode, previewTarget, onStart, onStep, onSub
     setSubmitting(true);
     const res = await onSubmit(final, outcome, honeypot.current?.value ?? '');
     setSubmitting(false);
-    if (res.error) { setError(res.error); return; }
+    if (res.error) {
+      // Horário reservado por outra pessoa: volta para a escolha com a agenda atualizada
+      const back = res.questionId ? questions.findIndex(q => q.id === res.questionId) : -1;
+      if (back >= 0) {
+        const cleared = { ...answersRef.current }; delete cleared[questions[back].id];
+        setAnswers(cleared);
+        setSlotsVersion(v => v + 1);
+        setScreen({ kind: 'question', index: back });
+      }
+      setError(res.error);
+      return;
+    }
     setScreen({ kind: 'ending', endingId: outcome.endingId });
   };
 
@@ -276,6 +354,11 @@ export const FormRunner = ({ config, mode, previewTarget, onStart, onStep, onSub
                   style={{ borderColor: theme.primary, color: theme.text }}
                 />
               </div>
+            )}
+
+            {current.type === 'schedule' && (
+              <ScheduleField q={current} value={String(answers[current.id] ?? '')} onChange={v => setAnswer(current, v)}
+                load={mode === 'live' ? loadSlots : undefined} primary={theme.primary} text={theme.text} version={slotsVersion} />
             )}
 
             {current.type === 'date' && (

@@ -24,6 +24,7 @@ import { Reports } from './pages/Reports';
 import { Settings } from './pages/Settings';
 import { Leads } from './pages/Leads';
 import { Forms } from './pages/Forms';
+import { Ads } from './pages/Ads';
 import { useFormsStore } from './store/formsStore';
 import { useLeadBoardsStore } from './store/leadBoardsStore';
 import { Calendar } from './pages/Calendar';
@@ -207,6 +208,7 @@ function App() {
           <Route path="leads"        element={<AgencyRoute><Leads /></AgencyRoute>} />
           <Route path="forms"        element={<AgencyRoute><Forms /></AgencyRoute>} />
           <Route path="forms/:id"    element={<AgencyRoute><Forms /></AgencyRoute>} />
+          <Route path="ads"          element={<AgencyRoute><Ads /></AgencyRoute>} />
           <Route path="calendar"     element={<AgencyRoute><Calendar /></AgencyRoute>} />
           <Route path="social"       element={<Navigate to="/kanban" replace />} />
           <Route path="drive"        element={<AgencyRoute><Drive /></AgencyRoute>} />

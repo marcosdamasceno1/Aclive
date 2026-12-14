@@ -3,7 +3,7 @@ import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard, Building2, Users,
   Kanban, DollarSign, BarChart3, Settings, LogOut, Target, FileText,
-  ChevronLeft, ChevronRight, CalendarDays, X, Loader2,
+  ChevronLeft, ChevronRight, CalendarDays, X, Loader2, Megaphone,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { ThemeLogo } from '../ui/ThemeLogo';
@@ -62,6 +62,7 @@ export const Sidebar = ({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
     { to: '/calendar',  icon: CalendarDays,    label: 'Calendário',           pageKey: 'calendar' },
     { to: '/leads',     icon: Target,          label: 'Leads',                pageKey: 'leads' },
     { to: '/forms',     icon: FileText,        label: 'Formulários',          pageKey: 'forms' },
+    { to: '/ads',       icon: Megaphone,       label: 'Tráfego pago',         pageKey: 'ads' },
     // Drive oculto por ora. Código e rota preservados — basta descomentar.
     // { to: '/drive',    icon: HardDrive,    label: 'Drive',                pageKey: 'drive' },
   ].filter(i => access(i.pageKey));

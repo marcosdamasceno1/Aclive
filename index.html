@@ -9,6 +9,16 @@
     <!-- Abre a conexão com o Supabase enquanto o resto da página carrega -->
     <link rel="preconnect" href="https://nkxyecdxgaxpnezfjkap.supabase.co" crossorigin />
     <script>
+      // Modo escuro: aplica antes de desenhar a página (sem piscar branco)
+      (function () {
+        try {
+          if (!/^\/f\//.test(location.pathname) && localStorage.getItem('ge-theme') === 'dark') {
+            document.documentElement.classList.add('dark');
+            document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0b1120');
+          }
+        } catch (e) {}
+      })();
+
       // Restore path encoded by 404.html redirect (SPA routing on static hosts)
       (function () {
         var r = new URLSearchParams(window.location.search).get('r');
@@ -41,6 +51,7 @@
     <style>
       /* Carregando: aparece na hora, antes do código da página */
       #gx-boot{min-height:100dvh;display:flex;align-items:center;justify-content:center;background:#fff}
+      .dark #gx-boot{background:#0b1120}.dark #gx-boot i{border-color:#334155;border-top-color:#94a3b8}
       #gx-boot i{width:28px;height:28px;border:3px solid #e2e8f0;border-top-color:#64748b;border-radius:50%;animation:gxspin .7s linear infinite}
       @keyframes gxspin{to{transform:rotate(360deg)}}
     </style>

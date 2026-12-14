@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { AlertCircle } from 'lucide-react';
+import { ThemeLogo } from '../components/ui/ThemeLogo';
+import { ThemeToggle } from '../components/ui/ThemeToggle';
 
 export const Login = () => {
   const [email, setEmail] = useState('');
@@ -37,7 +39,7 @@ export const Login = () => {
       {/* Left panel */}
       <div className="hidden lg:flex lg:w-1/2 bg-white flex-col justify-between p-12">
         <div className="flex items-center">
-          <img src="/logo.svg" alt="Growth Expert" className="h-10 w-auto" />
+          <ThemeLogo className="h-10 w-auto" />
         </div>
         <div>
           <h1 className="text-slate-900 text-5xl font-semibold leading-tight tracking-tight mb-4">
@@ -58,11 +60,12 @@ export const Login = () => {
       </div>
 
       {/* Right panel */}
-      <div className="flex-1 flex items-center justify-center bg-slate-50 px-8">
+      <div className="relative flex-1 flex items-center justify-center bg-slate-50 px-8">
+        <ThemeToggle className="absolute top-4 right-4" />
         <div className="w-full max-w-sm">
           {/* Mobile logo */}
           <div className="lg:hidden flex items-center mb-10">
-            <img src="/logo.svg" alt="Growth Expert" className="h-8 w-auto" />
+            <ThemeLogo className="h-8 w-auto" />
           </div>
 
           <h2 className="text-2xl font-semibold text-slate-900 mb-1 tracking-tight">Entrar</h2>

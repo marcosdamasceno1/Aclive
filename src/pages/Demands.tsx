@@ -322,7 +322,7 @@ export const Demands = () => {
 
       {/* Add/Edit Modal */}
       {showModal && (
-        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto">
             <div className="sticky top-0 bg-white flex items-center justify-between px-6 py-4 border-b border-slate-200 z-10">
               <h2 className="text-lg font-bold text-slate-900">
@@ -460,7 +460,7 @@ export const Demands = () => {
 
       {/* View/Comment Modal */}
       {showViewModal && viewingDemand && (
-        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto">
             <div className="sticky top-0 bg-white flex items-center justify-between px-6 py-4 border-b border-slate-200 z-10">
               <h2 className="text-lg font-bold text-slate-900 truncate flex-1 mr-4">{viewingDemand.title}</h2>
@@ -575,7 +575,7 @@ export const Demands = () => {
 
       {/* Delete confirmation */}
       {deleteId && (
-        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-sm p-6">
             <h3 className="text-lg font-bold text-slate-900 mb-2">Confirmar exclusão</h3>
             <p className="text-slate-500 text-sm mb-6">Esta ação não pode ser desfeita. Deseja excluir esta demanda?</p>

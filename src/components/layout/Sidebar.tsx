@@ -6,6 +6,8 @@ import {
   ChevronLeft, ChevronRight, CalendarDays, X, Loader2,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
+import { ThemeLogo } from '../ui/ThemeLogo';
+import { ThemeToggle } from '../ui/ThemeToggle';
 import { hasPageAccess } from '../../utils/permissions';
 import type { PageKey } from '../../utils/permissions';
 
@@ -114,7 +116,7 @@ export const Sidebar = ({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
 
       {/* Logo + mobile close button */}
       <div className={`flex items-center border-b border-slate-200 transition-all ${collapsed ? 'lg:justify-center lg:px-2 px-4 py-5' : 'px-4 py-5'}`}>
-        <img src="/logo-dark.svg" alt="Growth Expert" className={`h-7 w-auto ${collapsed ? 'lg:hidden' : ''}`} />
+        <ThemeLogo className={`h-7 w-auto ${collapsed ? 'lg:hidden' : ''}`} />
         {collapsed && <img src="/logo-icon.svg" alt="Growth Expert" className="hidden lg:block w-8 h-8" />}
         <button
           onClick={onMobileClose}
@@ -173,6 +175,7 @@ export const Sidebar = ({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
           <div className="w-7 h-7 rounded-lg bg-blue-600 flex items-center justify-center text-white text-xs font-bold" title={currentUser?.name}>
             {currentUser?.name.charAt(0).toUpperCase()}
           </div>
+          <ThemeToggle className="!w-7 !h-7" />
           <button
             onClick={handleLogout}
             disabled={loggingOut}
@@ -195,6 +198,7 @@ export const Sidebar = ({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
               </span>
             </div>
           </div>
+          <ThemeToggle withLabel className="w-full mb-0.5" />
           <button
             onClick={handleLogout}
             disabled={loggingOut}

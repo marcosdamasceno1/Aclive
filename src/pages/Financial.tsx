@@ -752,7 +752,7 @@ const AdminView = () => {
 
       {/* ── Pagar prestador ── */}
       {payProvider && payingProvider && (
-        <div className="fixed inset-0 bg-slate-900/40 flex items-end sm:items-center justify-center z-50 sm:p-4">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50 sm:p-4">
           <div className="bg-white sm:rounded-xl rounded-t-2xl shadow-xl w-full max-w-md max-h-[90dvh] flex flex-col">
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
               <div>
@@ -806,7 +806,7 @@ const AdminView = () => {
 
       {/* ── Confirmar recebimento/pagamento ── */}
       {confirmPay && (
-        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-sm p-5">
             <h3 className="text-base font-semibold text-slate-900">
               {confirmPay.type === 'income' ? 'Confirmar recebimento' : 'Confirmar pagamento'}
@@ -826,7 +826,7 @@ const AdminView = () => {
 
       {/* ── Confirmar exclusão ── */}
       {confirmDelete && (
-        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-sm p-5">
             <h3 className="text-base font-semibold text-slate-900">Excluir lançamento?</h3>
             <p className="text-sm text-slate-500 mt-1">{confirmDelete.demandTitle} · {formatCurrency(confirmDelete.value)}. Não dá para desfazer.</p>
@@ -840,7 +840,7 @@ const AdminView = () => {
 
       {/* ── Corrigir valor (prestador) ── */}
       {valueEdit && (
-        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-sm p-5">
             <h3 className="text-base font-semibold text-slate-900">Corrigir valor</h3>
             <p className="text-sm text-slate-500 mt-1">{valueEdit.m.demandTitle} · {profName(valueEdit.m.professionalId)}</p>
@@ -861,7 +861,7 @@ const AdminView = () => {
 
       {/* ── Novo / editar lançamento ── */}
       {entryModal && (
-        <div className="fixed inset-0 bg-slate-900/40 flex items-end sm:items-center justify-center z-50 sm:p-4">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50 sm:p-4">
           <div className="bg-white sm:rounded-xl rounded-t-2xl shadow-xl w-full max-w-md max-h-[92dvh] flex flex-col">
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
               <h2 className="text-base font-semibold text-slate-900">{entryModal.editing ? 'Editar lançamento' : 'Novo lançamento'}</h2>
@@ -977,7 +977,7 @@ const AdminView = () => {
 
       {/* ── Histórico ── */}
       {showAuditLog && (
-        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[80dvh] overflow-hidden flex flex-col">
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
               <h2 className="text-base font-semibold text-slate-900">Histórico de alterações</h2>

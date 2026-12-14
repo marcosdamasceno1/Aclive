@@ -3,6 +3,8 @@ import { Outlet } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { MobileNav } from './MobileNav';
+import { ThemeLogo } from '../ui/ThemeLogo';
+import { ThemeToggle } from '../ui/ThemeToggle';
 
 export const Layout = () => {
   const [collapsed, setCollapsed] = useState(
@@ -44,7 +46,8 @@ export const Layout = () => {
           >
             <Menu className="w-5 h-5" />
           </button>
-          <img src="/logo-dark.svg" alt="Growth Expert" className="h-6 w-auto" />
+          <ThemeLogo className="h-6 w-auto" />
+          <ThemeToggle className="ml-auto" />
         </div>
 
         <div className="max-w-screen-xl mx-auto p-4 sm:p-6 pb-24 lg:pb-6">

@@ -31,7 +31,7 @@ const Phone = ({ config, target }: { config: FormConfig; target?: number | strin
   }, [config.questions, events]);
   return (
     <div className="mx-auto w-[300px] h-[600px] rounded-[2.4rem] border-[10px] border-slate-900 bg-slate-900 shadow-xl overflow-hidden">
-      <div className="w-full h-full rounded-[1.7rem] overflow-y-auto bg-white">
+      <div className="light w-full h-full rounded-[1.7rem] overflow-y-auto bg-white">
         <FormRunner config={config} mode="preview" previewTarget={target} loadSlots={loadSlots} embedded />
       </div>
     </div>

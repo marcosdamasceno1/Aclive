@@ -11,6 +11,7 @@ const TOKEN = 'EAAOauthToken' + 'z'.repeat(60);
 const APP_SECRET = 'segredo-do-app';
 const seen = [];
 let server, base;
+let insightsOk = true;  // a leitura de insights funciona com o token?
 let debugData = null; // resposta do debug_token (null = padr찾o do Login para Empresas)
 
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -41,6 +42,8 @@ before(async () => {
     if (path === 'debug_token') return json(res, 200, { data: debugData ?? { is_valid: true, type: 'SYSTEM_USER', scopes: ['public_profile'], granular_scopes: [{ scope: 'ads_read', target_ids: ['77'] }], expires_at: 0 } });
     if (auth !== TOKEN) return json(res, 400, { error: { message: 'Invalid OAuth access token', code: 190 } });
     if (path === 'me') return json(res, 200, { id: 'su-oauth', name: 'Growth Expert (sistema)' });
+    if (path === 'act_77/insights' && insightsOk) return json(res, 200, { data: [{ spend: '1.00' }] });
+    if (path === 'act_77/insights') return json(res, 400, { error: { message: '(#200) Ad account owner has NOT grant ads_management or ads_read permission', code: 200 } });
     if (path === 'me/adaccounts') return json(res, 200, { data: [{ id: 'act_77', name: 'Cliente OAuth', currency: 'BRL', timezone_name: 'America/Sao_Paulo', account_status: 1 }] });
     return json(res, 404, { error: { message: 'rota falsa n찾o existe: ' + path, code: 100 } });
   });
@@ -184,10 +187,22 @@ test('sem ads_read em scopes nem em granular_scopes: recusa e mostra as permiss�
   const m = await load();
   const sb = fakeDb();
   debugData = { is_valid: true, type: 'SYSTEM_USER', scopes: ['public_profile'], granular_scopes: [{ scope: 'business_management' }], expires_at: 0 };
+  insightsOk = false;
   try {
     const r = await call(m, sb, 'jwt-admin', { action: 'oauth_callback', code: 'good-code', state: await m.signOAuthState('agencia-A', 'user-1') });
     assert.equal(r.status, 400);
-    assert.match(r.body.error, /permiss천es recebidas: public_profile, business_management/);
+    assert.match(r.body.error, /permiss천es recebidas: public_profile, business_management; teste de leitura: \(#200\)/);
     assert.equal(sb.tables.meta_connections.length, 0);
+  } finally { debugData = null; insightsOk = true; }
+});
+
+test('debug_token s처 com public_profile, mas a leitura funciona: aceita a conex찾o', async () => {
+  const m = await load();
+  const sb = fakeDb();
+  debugData = { is_valid: true, type: 'SYSTEM_USER', scopes: ['public_profile'], expires_at: 0 };
+  try {
+    const r = await call(m, sb, 'jwt-admin', { action: 'oauth_callback', code: 'good-code', state: await m.signOAuthState('agencia-A', 'user-1') });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(sb.tables.meta_connections.length, 1);
   } finally { debugData = null; }
 });

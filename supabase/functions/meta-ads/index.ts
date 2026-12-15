@@ -574,6 +574,20 @@ async function inspectToken(token: string) {
   return { me, expiresAt, scopes, type, valid };
 }
 
+/** Lê uma conta de anúncio de verdade (lista + insights) para confirmar o acesso de leitura. */
+async function probeAdsRead(token: string): Promise<{ ok: boolean; reason: string }> {
+  try {
+    const c = new MetaClient(token, Date.now() + 30_000);
+    const accs = await c.get<{ data?: { id: string }[] }>('me/adaccounts', { fields: 'id', limit: 1 });
+    const id = accs.data?.[0]?.id;
+    if (!id) return { ok: false, reason: 'nenhuma conta de anúncio liberada' };
+    await c.get(`${id}/insights`, { fields: 'spend', date_preset: 'last_7d', limit: 1 });
+    return { ok: true, reason: 'ok' };
+  } catch (err) {
+    return { ok: false, reason: redact(err).slice(0, 200) };
+  }
+}
+
 // ═══ Salvar / remover conexão ════════════════════════════════════════════════
 class UserFacingError extends Error { constructor(message: string, public status = 400) { super(message); } }
 
@@ -586,8 +600,13 @@ async function saveConnection(sb: DB, company: string, userId: string, token: st
   catch (err) { throw new UserFacingError(err instanceof MetaAuthError ? 'A Meta recusou esse token (inválido, expirado ou sem permissão).' : `Não foi possível validar o token: ${redact(err)}`); }
   if (!info.valid) throw new UserFacingError('A Meta informou que esse token não é válido.');
   if (info.scopes && !info.scopes.includes('ads_read') && !info.scopes.includes('ads_management')) {
-    log('warn', 'token sem ads_read', { scopes: info.scopes, type: info.type });
-    throw new UserFacingError(`O token não tem a permissão ads_read (permissões recebidas: ${info.scopes.join(', ') || 'nenhuma'}). Gere de novo marcando ads_read.`);
+    // O debug_token nem sempre lista as permissões de tokens do Login para Empresas: testa a leitura de verdade.
+    const probe = await probeAdsRead(token);
+    if (!probe.ok) {
+      log('warn', 'token sem ads_read', { scopes: info.scopes, type: info.type, probe: probe.reason });
+      throw new UserFacingError(`O token não tem a permissão ads_read (permissões recebidas: ${info.scopes.join(', ') || 'nenhuma'}; teste de leitura: ${probe.reason}). Gere de novo marcando ads_read.`);
+    }
+    log('info', 'ads_read fora da lista do debug_token, mas a leitura funcionou', { scopes: info.scopes, type: info.type });
   }
   // Mesmo usuário da Meta já conectado nesta agência: troca o token em vez de duplicar
   const fields = {

@@ -17,7 +17,15 @@
 //
 // Secrets (Supabase → Edge Functions → Secrets):
 //   META_ENCRYPTION_KEY  32 bytes em base64 (obrigatório)
-//   META_APP_ID / META_APP_SECRET  (opcional: validação do token e appsecret_proof)
+//   META_APP_ID / META_APP_SECRET  (validação do token e appsecret_proof; obrigatórios para
+//                        "Conectar com Facebook" e para os avisos de exclusão de dados da Meta)
+//   META_LOGIN_CONFIG_ID ID da configuração do Login do Facebook para Empresas ("Conectar com Facebook")
+//   APP_URL              endereço do sistema (padrão https://growthexpert.com.br); o retorno do
+//                        login é APP_URL/meta/callback
+//
+// 3) Avisos da Meta (sem login, assinados com META_APP_SECRET), configurados no app da Meta:
+//    ?meta_callback=deletion     → pedido de exclusão de dados: apaga as conexões desse usuário
+//    ?meta_callback=deauthorize  → app removido das integrações: apaga as conexões desse usuário
 //   META_API_VERSION     padrão v26.0
 //   META_BACKFILL_DAYS   histórico ao conectar uma conta (padrão 90, máx. 1095)
 //   META_REPROCESS_DAYS  reprocessamento diário (padrão 28)
@@ -33,6 +41,10 @@ const API_VERSION = /^v\d+\.\d+$/.test(env('META_API_VERSION') ?? '') ? env('MET
 const GRAPH = (env('META_GRAPH_BASE') ?? 'https://graph.facebook.com').replace(/\/$/, '');
 const APP_ID = env('META_APP_ID') ?? '';
 const APP_SECRET = env('META_APP_SECRET') ?? '';
+const LOGIN_CONFIG_ID = env('META_LOGIN_CONFIG_ID') ?? '';
+const APP_URL = (env('APP_URL') ?? 'https://growthexpert.com.br').replace(/\/$/, '');
+const REDIRECT_URI = `${APP_URL}/meta/callback`;
+const OAUTH_STATE_TTL_MS = 15 * 60_000;
 const intEnv = (k: string, d: number, max: number) => { const n = parseInt(env(k) ?? '', 10); return Number.isFinite(n) && n > 0 ? Math.min(n, max) : d; };
 const BACKFILL_DAYS = intEnv('META_BACKFILL_DAYS', 90, 1095);
 const REPROCESS_DAYS = intEnv('META_REPROCESS_DAYS', 28, 60);
@@ -559,6 +571,143 @@ async function inspectToken(token: string) {
   return { me, expiresAt, scopes, type, valid };
 }
 
+// ═══ Salvar / remover conexão ════════════════════════════════════════════════
+class UserFacingError extends Error { constructor(message: string, public status = 400) { super(message); } }
+
+/** Valida o token na Meta, criptografa, salva (sem duplicar o mesmo usuário da Meta) e descobre as contas. */
+async function saveConnection(sb: DB, company: string, userId: string, token: string, label: string) {
+  const { count } = await sb.from('meta_connections').select('id', { count: 'exact', head: true }).eq('company_id', company);
+  SECRETS.add(token);
+  let info;
+  try { info = await inspectToken(token); }
+  catch (err) { throw new UserFacingError(err instanceof MetaAuthError ? 'A Meta recusou esse token (inválido, expirado ou sem permissão).' : `Não foi possível validar o token: ${redact(err)}`); }
+  if (!info.valid) throw new UserFacingError('A Meta informou que esse token não é válido.');
+  if (info.scopes && !info.scopes.includes('ads_read') && !info.scopes.includes('ads_management')) {
+    throw new UserFacingError('O token não tem a permissão ads_read. Gere de novo marcando ads_read.');
+  }
+  // Mesmo usuário da Meta já conectado nesta agência: troca o token em vez de duplicar
+  const fields = {
+    label, token_encrypted: await encrypt(token), token_type: info.type, meta_user_id: info.me.id,
+    meta_user_name: info.me.name ?? null, scopes: info.scopes, expires_at: info.expiresAt,
+    status: 'active', last_error: null, updated_at: new Date().toISOString(),
+  };
+  const { data: same } = await sb.from('meta_connections').select('id').eq('company_id', company).eq('meta_user_id', info.me.id)
+    .order('created_at').limit(1).maybeSingle();
+  if (!same && (count ?? 0) >= 10) throw new UserFacingError('Limite de 10 conexões por agência. Remova uma antes.');
+  const { data: conn, error } = same
+    ? await sb.from('meta_connections').update(fields).eq('id', same.id).eq('company_id', company)
+        .select('id, company_id, label, token_encrypted, status, discovered_at').single()
+    : await sb.from('meta_connections').insert({ ...fields, company_id: company, created_by: userId })
+        .select('id, company_id, label, token_encrypted, status, discovered_at').single();
+  if (error || !conn) throw new UserFacingError('Não foi possível salvar a conexão.', 500);
+  let accounts = 0;
+  try { accounts = await discover(sb, conn as Conn, new MetaClient(token, Date.now() + 40_000)); }
+  catch (err) { await markConnection(sb, conn.id, err, err instanceof MetaAuthError); }
+  return { id: conn.id as string, accounts, expiresAt: info.expiresAt };
+}
+
+/** Apaga a conexão e os números das contas dela. */
+async function removeConnection(sb: DB, company: string, id: string) {
+  const { data: accs } = await sb.from('meta_ad_accounts').select('id').eq('company_id', company).eq('connection_id', id);
+  const ids = (accs ?? []).map(a => a.id as string);
+  if (ids.length) {
+    await sb.from('meta_insights_daily').delete().eq('company_id', company).in('account_id', ids);
+    await sb.from('meta_campaigns').delete().eq('company_id', company).in('account_id', ids);
+  }
+  await sb.from('meta_connections').delete().eq('id', id).eq('company_id', company);
+}
+
+// ═══ Conectar com Facebook (Login do Facebook para Empresas) ════════════════
+const b64url = (u: Uint8Array) => b64(u).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = (s: string): Uint8Array<ArrayBuffer> => {
+  if (!/^[A-Za-z0-9_-]*$/.test(s)) throw new Error('base64url inválido');
+  return unb64(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4));
+};
+const hmacKey = (secret: Uint8Array<ArrayBuffer>, usage: 'sign' | 'verify') =>
+  crypto.subtle.importKey('raw', secret, { name: 'HMAC', hash: 'SHA-256' }, false, [usage]);
+const stateSecret = (): Uint8Array<ArrayBuffer> => {
+  const raw = env('META_ENCRYPTION_KEY') ?? '';
+  if (!raw) throw new Error('META_ENCRYPTION_KEY ausente');
+  return new TextEncoder().encode(`oauth-state:${raw}`) as Uint8Array<ArrayBuffer>;
+};
+
+/** state assinado (HMAC): amarra o retorno do Facebook à agência e ao usuário que clicou, por 15 min. */
+export async function signOAuthState(company: string, user: string, now = Date.now()): Promise<string> {
+  const nonce = b64url(crypto.getRandomValues(new Uint8Array(12)));
+  const payload = b64url(new TextEncoder().encode(JSON.stringify({ c: company, u: user, t: now, n: nonce })));
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(stateSecret(), 'sign'), new TextEncoder().encode(payload)));
+  return `${payload}.${b64url(sig)}`;
+}
+export async function verifyOAuthState(state: string, company: string, user: string, now = Date.now()): Promise<boolean> {
+  try {
+    const [payload, sig] = state.split('.');
+    if (!payload || !sig || state.length > 1000) return false;
+    const ok = await crypto.subtle.verify('HMAC', await hmacKey(stateSecret(), 'verify'), unb64url(sig), new TextEncoder().encode(payload));
+    if (!ok) return false;
+    const d = JSON.parse(new TextDecoder().decode(unb64url(payload))) as { c?: string; u?: string; t?: number };
+    return d.c === company && d.u === user && typeof d.t === 'number' && now - d.t >= 0 && now - d.t <= OAUTH_STATE_TTL_MS;
+  } catch { return false; }
+}
+
+export function oauthDialogUrl(state: string): string {
+  const u = new URL(`https://www.facebook.com/${API_VERSION}/dialog/oauth`);
+  u.searchParams.set('client_id', APP_ID);
+  u.searchParams.set('redirect_uri', REDIRECT_URI);
+  u.searchParams.set('config_id', LOGIN_CONFIG_ID);
+  u.searchParams.set('response_type', 'code');
+  u.searchParams.set('override_default_response_type', 'true');
+  u.searchParams.set('state', state);
+  return u.toString();
+}
+
+/** Troca o code do login pelo token (o segredo do app vai no corpo, não na URL). */
+async function exchangeCode(code: string): Promise<string> {
+  const res = await fetch(`${GRAPH}/${API_VERSION}/oauth/access_token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: APP_ID, client_secret: APP_SECRET, redirect_uri: REDIRECT_URI, code }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const body: Any = await res.json().catch(() => ({}));
+  if (!res.ok || !body?.access_token) {
+    throw new UserFacingError(body?.error?.message ? `O Facebook recusou a conexão: ${redact(body.error.message)}` : 'O Facebook recusou a conexão. Tente de novo.');
+  }
+  SECRETS.add(body.access_token);
+  return String(body.access_token);
+}
+
+// ═══ Avisos da Meta: exclusão de dados e app removido ═══════════════════════
+export async function parseSignedRequest(signed: string, secret: string): Promise<Record<string, unknown>> {
+  const [sig, payload] = signed.split('.', 2);
+  if (!sig || !payload) throw new Error('signed_request inválido');
+  const key = await hmacKey(new TextEncoder().encode(secret) as Uint8Array<ArrayBuffer>, 'verify');
+  if (!(await crypto.subtle.verify('HMAC', key, unb64url(sig), new TextEncoder().encode(payload)))) throw new Error('assinatura inválida');
+  const data = JSON.parse(new TextDecoder().decode(unb64url(payload))) as Record<string, unknown>;
+  if (data.algorithm && String(data.algorithm).toUpperCase() !== 'HMAC-SHA256') throw new Error('algoritmo inesperado');
+  return data;
+}
+
+async function metaPlatformCallback(req: Request, sb: DB, kind: 'deletion' | 'deauthorize'): Promise<Response> {
+  if (!APP_SECRET) return json({ error: 'not_configured' }, 503);
+  let metaUserId = '';
+  try {
+    const form = await req.formData();
+    const signed = form.get('signed_request');
+    if (typeof signed !== 'string' || signed.length > 4_000) return json({ error: 'bad_request' }, 400);
+    metaUserId = String((await parseSignedRequest(signed, APP_SECRET)).user_id ?? '');
+  } catch { return json({ error: 'bad_request' }, 400); }
+  if (!/^\d{1,30}$/.test(metaUserId)) return json({ error: 'bad_request' }, 400);
+
+  const { data: conns } = await sb.from('meta_connections').select('id, company_id').eq('meta_user_id', metaUserId);
+  for (const c of conns ?? []) await removeConnection(sb, c.company_id as string, c.id as string);
+  log('info', kind === 'deletion' ? 'exclusão de dados (Meta)' : 'app removido (Meta)', { connections: (conns ?? []).length });
+
+  if (kind === 'deauthorize') return json({ ok: true });
+  // A exclusão é feita na hora; o código identifica o pedido na página pública de status.
+  const code = `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${b64url(crypto.getRandomValues(new Uint8Array(6)))}`;
+  return json({ url: `${APP_URL}/exclusao-de-dados?codigo=${encodeURIComponent(code)}`, confirmation_code: code });
+}
+
 // ═══ HTTP ════════════════════════════════════════════════════════════════════
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN_RE = /^[A-Za-z0-9_\-.|]{40,2000}$/;
@@ -568,6 +717,10 @@ export async function handle(req: Request, sbIn?: DB): Promise<Response> {
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
   const sb = sbIn ?? db();
   try {
+    // ── Avisos da Meta (exclusão de dados / app removido) ──
+    const metaCb = new URL(req.url).searchParams.get('meta_callback');
+    if (metaCb === 'deletion' || metaCb === 'deauthorize') return await metaPlatformCallback(req, sb, metaCb);
+
     const raw = await req.text();
     if (raw.length > 5_000) return json({ error: 'too_large' }, 413);
     const body = JSON.parse(raw || '{}') as Record<string, unknown>;
@@ -602,34 +755,27 @@ export async function handle(req: Request, sbIn?: DB): Promise<Response> {
       const token = String(body.token ?? '').trim().replace(/^Bearer\s+/i, '');
       const label = String(body.label ?? '').trim().slice(0, 80) || 'Meta Ads';
       if (!TOKEN_RE.test(token)) return json({ error: 'Token em formato inválido.' }, 400);
-      const { count } = await sb.from('meta_connections').select('id', { count: 'exact', head: true }).eq('company_id', company);
-      if ((count ?? 0) >= 10) return json({ error: 'Limite de 10 conexões por agência. Remova uma antes.' }, 400);
-      SECRETS.add(token);
-      let info;
-      try { info = await inspectToken(token); }
-      catch (err) { return json({ error: err instanceof MetaAuthError ? 'A Meta recusou esse token (inválido, expirado ou sem permissão).' : `Não foi possível validar o token: ${redact(err)}` }, 400); }
-      if (!info.valid) return json({ error: 'A Meta informou que esse token não é válido.' }, 400);
-      if (info.scopes && !info.scopes.includes('ads_read') && !info.scopes.includes('ads_management')) {
-        return json({ error: 'O token não tem a permissão ads_read. Gere de novo marcando ads_read.' }, 400);
-      }
-      // Mesmo usuário da Meta já conectado nesta agência: troca o token em vez de duplicar
-      const fields = {
-        label, token_encrypted: await encrypt(token), token_type: info.type, meta_user_id: info.me.id,
-        meta_user_name: info.me.name ?? null, scopes: info.scopes, expires_at: info.expiresAt,
-        status: 'active', last_error: null, updated_at: new Date().toISOString(),
-      };
-      const { data: same } = await sb.from('meta_connections').select('id').eq('company_id', company).eq('meta_user_id', info.me.id)
-        .order('created_at').limit(1).maybeSingle();
-      const { data: conn, error } = same
-        ? await sb.from('meta_connections').update(fields).eq('id', same.id).eq('company_id', company)
-            .select('id, company_id, label, token_encrypted, status, discovered_at').single()
-        : await sb.from('meta_connections').insert({ ...fields, company_id: company, created_by: user.id })
-            .select('id, company_id, label, token_encrypted, status, discovered_at').single();
-      if (error || !conn) return json({ error: 'Não foi possível salvar a conexão.' }, 500);
-      let accounts = 0;
-      try { accounts = await discover(sb, conn as Conn, new MetaClient(token, Date.now() + 40_000)); }
-      catch (err) { await markConnection(sb, conn.id, err, err instanceof MetaAuthError); }
-      return json({ ok: true, id: conn.id, accounts, expiresAt: info.expiresAt });
+      const r = await saveConnection(sb, company, user.id, token, label);
+      return json({ ok: true, ...r });
+    }
+
+    if (action === 'oauth_start') {
+      if (!isAdmin) return json({ error: 'Só o administrador da agência conecta contas.' }, 403);
+      if (!APP_ID || !APP_SECRET || !LOGIN_CONFIG_ID) return json({ error: 'Conectar com Facebook ainda não foi configurado no servidor (META_APP_ID, META_APP_SECRET e META_LOGIN_CONFIG_ID).' }, 503);
+      return json({ ok: true, url: oauthDialogUrl(await signOAuthState(company, user.id)) });
+    }
+
+    if (action === 'oauth_callback') {
+      if (!isAdmin) return json({ error: 'Só o administrador da agência conecta contas.' }, 403);
+      if (!APP_ID || !APP_SECRET) return json({ error: 'Conectar com Facebook ainda não foi configurado no servidor.' }, 503);
+      const code = String(body.code ?? '');
+      const state = String(body.state ?? '');
+      if (!code || code.length > 1_500 || !/^[A-Za-z0-9_\-#.]+$/.test(code)) return json({ error: 'Retorno do Facebook inválido.' }, 400);
+      if (!(await verifyOAuthState(state, company, user.id))) return json({ error: 'A conexão expirou ou foi iniciada por outro usuário. Clique em "Conectar com Facebook" de novo.' }, 400);
+      const token = await exchangeCode(code);
+      const label = String(body.label ?? '').trim().slice(0, 80) || 'Facebook';
+      const r = await saveConnection(sb, company, user.id, token, label);
+      return json({ ok: true, ...r });
     }
 
     if (action === 'disconnect') {
@@ -638,13 +784,7 @@ export async function handle(req: Request, sbIn?: DB): Promise<Response> {
       if (!UUID_RE.test(id)) return json({ error: 'Conexão inválida.' }, 400);
       const { data: conn } = await sb.from('meta_connections').select('id').eq('id', id).eq('company_id', company).maybeSingle();
       if (!conn) return json({ error: 'Conexão não encontrada.' }, 404);
-      const { data: accs } = await sb.from('meta_ad_accounts').select('id').eq('company_id', company).eq('connection_id', id);
-      const ids = (accs ?? []).map(a => a.id as string);
-      if (ids.length) {
-        await sb.from('meta_insights_daily').delete().eq('company_id', company).in('account_id', ids);
-        await sb.from('meta_campaigns').delete().eq('company_id', company).in('account_id', ids);
-      }
-      await sb.from('meta_connections').delete().eq('id', id).eq('company_id', company);
+      await removeConnection(sb, company, id);
       return json({ ok: true });
     }
 
@@ -674,6 +814,7 @@ export async function handle(req: Request, sbIn?: DB): Promise<Response> {
 
     return json({ error: 'Ação inválida.' }, 400);
   } catch (err) {
+    if (err instanceof UserFacingError) return json({ error: err.message }, err.status);
     log('error', 'meta-ads', { error: redact(err) });
     return json({ error: 'Erro interno.' }, 500);
   }

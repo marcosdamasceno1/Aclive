@@ -31,6 +31,10 @@ import { Calendar } from './pages/Calendar';
 import { Master } from './pages/Master';
 import { ApprovalPage } from './pages/ApprovalPage';
 import { Drive } from './pages/Drive';
+import { MetaCallback } from './pages/MetaCallback';
+import { Privacidade } from './pages/legal/Privacidade';
+import { Termos } from './pages/legal/Termos';
+import { ExclusaoDados } from './pages/legal/ExclusaoDados';
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const { currentUser } = useAuthStore();
@@ -196,6 +200,12 @@ function App() {
       <Routes>
         {/* Público — aprovação do cliente, sem login */}
         <Route path="/aprovar/:token" element={<ApprovalPage />} />
+        {/* Público — páginas exigidas pela Meta (sem login) */}
+        <Route path="/privacidade" element={<Privacidade />} />
+        <Route path="/termos" element={<Termos />} />
+        <Route path="/exclusao-de-dados" element={<ExclusaoDados />} />
+        {/* Retorno do "Conectar com Facebook" (precisa estar logado, fora do layout) */}
+        <Route path="/meta/callback" element={<AgencyRoute><MetaCallback /></AgencyRoute>} />
         <Route path="/login" element={currentUser ? (currentUser.isSuperAdmin ? <Navigate to="/master" replace /> : <Navigate to="/dashboard" replace />) : <Login />} />
         <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
           <Route index element={currentUser?.isSuperAdmin ? <Navigate to="/master" replace /> : <Navigate to="/dashboard" replace />} />

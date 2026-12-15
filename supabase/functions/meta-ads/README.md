@@ -20,7 +20,25 @@ Adaptação do módulo `meta-ads-sync` ao Growth Expert (Supabase, sem servidor 
    sem ela os tokens salvos não podem ser lidos. Opcionais: `META_APP_ID`, `META_APP_SECRET`,
    `META_API_VERSION` (v26.0), `META_BACKFILL_DAYS` (90), `META_REPROCESS_DAYS` (28).
 3. Crie a função `meta-ads` com este `index.ts`, **Verify JWT desligado**.
-4. No sistema: Tráfego pago → Contas e conexão → cole o token do usuário do sistema.
+4. No sistema: Tráfego pago → Contas e conexão → **Conectar com Facebook** (ou, em Avançado, cole o token do usuário do sistema).
+
+## Conectar com Facebook (Login do Facebook para Empresas)
+Secrets: `META_APP_ID=1041177581815600`, `META_APP_SECRET` (Configurações do app → Básico), `META_LOGIN_CONFIG_ID=4192077927760144`
+e, se o endereço mudar, `APP_URL` (padrão `https://growthexpert.com.br`).
+
+- `oauth_start` (só admin): devolve o link do diálogo da Meta com `config_id`, `redirect_uri = APP_URL/meta/callback`
+  e um `state` assinado (HMAC) que amarra o retorno à agência e ao usuário por 15 min.
+- `oauth_callback` (só admin): confere o `state`, troca o `code` pelo token (segredo do app no corpo do POST) e
+  salva pelo mesmo caminho do `connect` (validação, criptografia, sem duplicar o mesmo usuário da Meta, descoberta).
+- Rotas do front: `/meta/callback` (logado) e as públicas `/privacidade`, `/termos`, `/exclusao-de-dados`.
+
+## Avisos da Meta (exclusão de dados e app removido)
+No app da Meta → Login do Facebook para Empresas → Configurações:
+- Desautorizar: `https://<projeto>.supabase.co/functions/v1/meta-ads?meta_callback=deauthorize`
+- Exclusão de dados: `https://<projeto>.supabase.co/functions/v1/meta-ads?meta_callback=deletion`
+
+A função confere a assinatura do `signed_request` com `META_APP_SECRET` e apaga na hora as conexões desse usuário da
+Meta (e os números das contas delas). Na exclusão, devolve `url` + `confirmation_code` apontando para `/exclusao-de-dados`.
 
 ## Jobs (por conta, no fuso da conta)
 - intraday: ontem + hoje, se a última coleta tem mais de 15 min.

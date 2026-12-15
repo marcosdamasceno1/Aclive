@@ -91,7 +91,7 @@ const CHART_METRICS: { key: ChartMetric; label: string }[] = [
 export const Ads = () => {
   const currentUser = useAuthStore(s => s.currentUser);
   const clients = useClientsStore(s => s.clients);
-  const [tab, setTab] = useState<'panel' | 'setup'>('panel');
+  const [tab, setTab] = useState<'panel' | 'setup'>(() => (new URLSearchParams(window.location.search).get('tab') === 'setup' ? 'setup' : 'panel'));
   const [status, setStatus] = useState<MetaStatus | null>(null);
   const [statusErr, setStatusErr] = useState<string | null>(null);
   const [period, setPeriod] = useState<PeriodKey>('7d');

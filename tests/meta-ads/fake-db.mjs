@@ -43,7 +43,7 @@ export function fakeDb(cronSecret = 'x'.repeat(40)) {
           if (ex) Object.assign(ex, structuredClone(r)); else T.push({ ...(defaults[this.t]?.() ?? {}), ...structuredClone(r) });
         }
       } else if (this.op === 'update') {
-        for (const r of T) if (this.match(r)) Object.assign(r, structuredClone(this.patch));
+        for (const r of T) if (this.match(r)) { Object.assign(r, structuredClone(this.patch)); if (this.returning) out.push(r); }
       } else if (this.op === 'delete') {
         tables[this.t] = T.filter(r => !this.match(r));
       } else {

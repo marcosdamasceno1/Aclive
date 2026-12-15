@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build && vite build -c vite.form.config.ts",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:meta": "node --experimental-transform-types --no-warnings --import ./tests/meta-ads/register.mjs --test tests/meta-ads/collector.test.mjs"
+    "test:meta": "node --experimental-transform-types --no-warnings --import ./tests/meta-ads/register.mjs --test tests/meta-ads/collector.test.mjs tests/meta-ads/oauth.test.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

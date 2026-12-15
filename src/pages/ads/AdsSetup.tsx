@@ -31,6 +31,17 @@ export const AdsSetup = ({ status, onChange, canEdit, canLink }: {
       : 'Conectado, mas nenhuma conta de anúncio foi encontrada. Atribua as contas ao usuário do sistema no Business Manager e clique em "Atualizar contas".';
   });
 
+  const connectFacebook = async () => {
+    setBusy('facebook'); setMsg(null);
+    try {
+      const r = await metaAds.call<{ url: string }>('oauth_start');
+      window.location.assign(r.url);
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      setBusy(null);
+    }
+  };
+
   const connections = status?.connections ?? [];
   const accounts = status?.accounts ?? [];
 
@@ -78,9 +89,24 @@ export const AdsSetup = ({ status, onChange, canEdit, canLink }: {
           {!connections.length && <p className="px-5 py-4 text-sm text-slate-500">Nenhuma conexão ainda.</p>}
         </div>
 
+        {canEdit && (
+          <div className="border-t border-slate-200 px-4 sm:px-5 py-4 flex flex-wrap items-center gap-3">
+            <button onClick={connectFacebook} disabled={!!busy}
+              className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#1877F2] hover:bg-[#166FE5] text-white text-sm font-semibold disabled:opacity-60">
+              {busy === 'facebook' ? <Loader2 className="w-4 h-4 animate-spin" /> : (
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="w-4 h-4 fill-current"><path d="M24 12.07C24 5.41 18.63 0 12 0S0 5.41 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.7 4.53-4.7 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.96.93-1.96 1.89v2.26h3.33l-.53 3.49h-2.8V24C19.61 23.1 24 18.1 24 12.07z" /></svg>
+              )}
+              {connections.length ? 'Conectar outra conta com Facebook' : 'Conectar com Facebook'}
+            </button>
+            <p className="text-xs text-slate-500 flex-1 min-w-[220px]">
+              Você escolhe o portfólio e as contas de anúncio no Facebook. Pedimos só leitura dos relatórios (ads_read): nada é alterado nas campanhas.
+            </p>
+          </div>
+        )}
+
         {canEdit ? (
-          <div className="border-t border-slate-200 px-4 sm:px-5 py-4 space-y-3">
-            <p className="text-sm font-medium text-slate-900 flex items-center gap-1.5"><KeyRound className="w-4 h-4 text-slate-500" />{connections.length ? 'Adicionar outra conexão' : 'Conectar com token do usuário do sistema'}</p>
+          <details className="border-t border-slate-200 px-4 sm:px-5 py-4 space-y-3 group">
+            <summary className="text-sm font-medium text-slate-900 flex items-center gap-1.5 cursor-pointer list-none"><KeyRound className="w-4 h-4 text-slate-500" />Avançado: conectar com token do usuário do sistema</summary>
             <ol className="text-xs text-slate-500 list-decimal pl-4 space-y-0.5">
               <li>Business Manager → Configurações do negócio → Usuários do sistema → escolha o usuário.</li>
               <li>Atribua a ele as contas de anúncio com a permissão <b>Ver desempenho</b>.</li>
@@ -95,7 +121,7 @@ export const AdsSetup = ({ status, onChange, canEdit, canLink }: {
                 {busy === 'connect' ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}Conectar
               </button>
             </div>
-          </div>
+          </details>
         ) : (
           <p className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">Só o administrador da agência conecta ou remove tokens.</p>
         )}

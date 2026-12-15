@@ -563,7 +563,10 @@ async function inspectToken(token: string) {
       if (d) {
         valid = !!d.is_valid;
         expiresAt = d.expires_at ? new Date(d.expires_at * 1000).toISOString() : null;
-        scopes = Array.isArray(d.scopes) ? d.scopes : null;
+        // Tokens do Login para Empresas podem trazer as permissões só em granular_scopes
+        const granular = Array.isArray(d.granular_scopes) ? d.granular_scopes.map((g: Any) => String(g?.scope ?? '')).filter(Boolean) : [];
+        const plain = Array.isArray(d.scopes) ? d.scopes.map(String) : [];
+        scopes = plain.length || granular.length ? [...new Set([...plain, ...granular])] : null;
         type = d.type === 'SYSTEM_USER' ? 'system_user' : 'user';
       }
     } catch { /* validação extra é opcional */ }
@@ -583,7 +586,8 @@ async function saveConnection(sb: DB, company: string, userId: string, token: st
   catch (err) { throw new UserFacingError(err instanceof MetaAuthError ? 'A Meta recusou esse token (inválido, expirado ou sem permissão).' : `Não foi possível validar o token: ${redact(err)}`); }
   if (!info.valid) throw new UserFacingError('A Meta informou que esse token não é válido.');
   if (info.scopes && !info.scopes.includes('ads_read') && !info.scopes.includes('ads_management')) {
-    throw new UserFacingError('O token não tem a permissão ads_read. Gere de novo marcando ads_read.');
+    log('warn', 'token sem ads_read', { scopes: info.scopes, type: info.type });
+    throw new UserFacingError(`O token não tem a permissão ads_read (permissões recebidas: ${info.scopes.join(', ') || 'nenhuma'}). Gere de novo marcando ads_read.`);
   }
   // Mesmo usuário da Meta já conectado nesta agência: troca o token em vez de duplicar
   const fields = {

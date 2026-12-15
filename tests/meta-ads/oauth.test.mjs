@@ -11,6 +11,7 @@ const TOKEN = 'EAAOauthToken' + 'z'.repeat(60);
 const APP_SECRET = 'segredo-do-app';
 const seen = [];
 let server, base;
+let debugData = null; // resposta do debug_token (null = padrão do Login para Empresas)
 
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
 const readBody = (req) => new Promise(r => { let b = ''; req.on('data', c => { b += c; }); req.on('end', () => r(b)); });
@@ -36,7 +37,8 @@ before(async () => {
       if (p.get('code') !== 'good-code') return json(res, 400, { error: { message: 'This authorization code has expired.', code: 100 } });
       return json(res, 200, { access_token: TOKEN, token_type: 'bearer' });
     }
-    if (path === 'debug_token') return json(res, 200, { data: { is_valid: true, type: 'SYSTEM_USER', scopes: ['ads_read'], expires_at: 0 } });
+    // Igual ao Login para Empresas: ads_read só em granular_scopes
+    if (path === 'debug_token') return json(res, 200, { data: debugData ?? { is_valid: true, type: 'SYSTEM_USER', scopes: ['public_profile'], granular_scopes: [{ scope: 'ads_read', target_ids: ['77'] }], expires_at: 0 } });
     if (auth !== TOKEN) return json(res, 400, { error: { message: 'Invalid OAuth access token', code: 190 } });
     if (path === 'me') return json(res, 200, { id: 'su-oauth', name: 'Growth Expert (sistema)' });
     if (path === 'me/adaccounts') return json(res, 200, { data: [{ id: 'act_77', name: 'Cliente OAuth', currency: 'BRL', timezone_name: 'America/Sao_Paulo', account_status: 1 }] });
@@ -176,4 +178,16 @@ test('aviso de app removido funciona, e assinatura falsa é recusada', async () 
   const ok = await metaCallback(m, sb, 'deauthorize', signed({ algorithm: 'HMAC-SHA256', user_id: '123' }));
   assert.equal(ok.status, 200);
   assert.equal(sb.tables.meta_connections.length, 0);
+});
+
+test('sem ads_read em scopes nem em granular_scopes: recusa e mostra as permissões recebidas', async () => {
+  const m = await load();
+  const sb = fakeDb();
+  debugData = { is_valid: true, type: 'SYSTEM_USER', scopes: ['public_profile'], granular_scopes: [{ scope: 'business_management' }], expires_at: 0 };
+  try {
+    const r = await call(m, sb, 'jwt-admin', { action: 'oauth_callback', code: 'good-code', state: await m.signOAuthState('agencia-A', 'user-1') });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /permissões recebidas: public_profile, business_management/);
+    assert.equal(sb.tables.meta_connections.length, 0);
+  } finally { debugData = null; }
 });

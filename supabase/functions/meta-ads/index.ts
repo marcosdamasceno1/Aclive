@@ -693,7 +693,7 @@ export async function parseSignedRequest(signed: string, secret: string): Promis
 
 async function metaPlatformCallback(req: Request, sb: DB, kind: 'deletion' | 'deauthorize'): Promise<Response> {
   if (!APP_SECRET) return json({ error: 'not_configured' }, 503);
-  let metaUserId = '';
+  let metaUserId: string;
   try {
     const form = await req.formData();
     const signed = form.get('signed_request');
